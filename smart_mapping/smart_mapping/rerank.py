@@ -156,7 +156,7 @@ def build_prompt(
 
 LOCKED CATEGORY: {category}
 
-DOMAIN RULES THAT MATCHED THIS ROW (suggestions and context, not commands):
+DOMAIN RULES THAT MATCHED THIS ROW (written by analysts who know this standalone):
 {_kb_rules_block(rule_hits)}
 
 RTX CANDIDATES (from catalog, within Category; KB boosts already applied to ranking):
@@ -165,17 +165,25 @@ RTX CANDIDATES (from catalog, within Category; KB boosts already applied to rank
 LABELED EXEMPLARS (previous mappings; same-standalone weighted higher):
 {_exemplar_block(exemplars)}
 
-How to combine these signals:
-- The DOMAIN RULES tell you how analysts typically handle codes like this one.
-  When a rule suggests an RTX code or Product Group, prefer it UNLESS the
-  exemplars or your judgment of the description say otherwise.
-- If a rule has a drift_alternative, the analyst convention may have used a
-  generic code when a more specific one exists. Pick the convention if
-  exemplars agree, but tag pattern=analyst_drift and mention the alternative
-  in the rationale.
-- Exemplars from the SAME standalone are stronger evidence than cross-tenant.
-- If no signal converges, escalate by picking the closest match and setting
-  pattern=gap with a low model_confidence.
+How to combine these signals (in priority order):
+1. STRONGEST SIGNAL — a domain rule with an explicit "suggested RTX code".
+   These are precise mappings written by an analyst who knows how this
+   standalone codes its services. When such a rule fires, you MUST choose its
+   suggested code UNLESS the source description clearly describes a DIFFERENT
+   service than the rule assumes (e.g. the rule is for "heat" but the row is
+   "chemical"). Do NOT override it merely because another catalog candidate
+   looks textually similar or is a sibling code — the analyst already
+   considered those. If you do follow the rule, set pattern=direct_match (or
+   family_inheritance) and high model_confidence.
+2. If a rule has a drift_alternative, the analyst convention may have used a
+   generic code when a more specific one exists. Pick the convention if
+   exemplars agree, but tag pattern=analyst_drift and mention the alternative.
+3. Same-standalone exemplars are stronger evidence than cross-tenant ones.
+4. Rules that only suggest a Product Group / J-R-P (no specific code) are
+   guidance for narrowing, not a final answer — use them to pick among the
+   RTX candidates.
+5. If no signal converges, pick the closest candidate, set pattern=gap and a
+   low model_confidence so the row is flagged for review.
 
 Pick the best RTX code and return the JSON object specified."""
 

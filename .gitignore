@@ -6,10 +6,17 @@
 *.xlsx
 *.xls
 
+# Generated presentation + Office temp/lock files
+*.pptx
+~$*
+
 # Generated mapping artifacts
 *.csv
 *.log
 *.progress.log
+
+# Embedding cache (regenerated from the API)
+.embcache/
 
 # Python
 __pycache__/
