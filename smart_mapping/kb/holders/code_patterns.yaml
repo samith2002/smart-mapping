@@ -1,0 +1,177 @@
+# Holders-specific source-code patterns.
+# Mined from the human-filled HoldersDevCodes ground truth.
+
+patterns:
+
+  # ---------------------------------------------------------------------
+  # COPESAN family — source codes starting with "C" + description contains
+  # "COPESAN". RTX has a dedicated C-prefix family for some of these.
+  # NOT all Copesan codes go to C-prefix RTX — only the traditional GPC ones.
+  # ---------------------------------------------------------------------
+  - name: copesan_interior_insect
+    description: >
+      Copesan interior insect control. Evidence: CIIC, CIEIC both ->
+      C INSECT INSIDE (RTX desc: "INSECT TREATMENT INTERIOR").
+    matches:
+      source_code_regex: "^C(IIC|IEIC|II|IE)"
+      and_desc_contains_any: ["insect", "ext insect", "int insect"]
+    pin_rtx_code: "C INSECT INSIDE"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: copesan_rodent
+    description: >
+      Copesan rodent control. Evidence: CROD, CROD2, CIER all ->
+      C RODENT CONTRL (RTX desc: "RODENT CONTROL").
+    matches:
+      source_code_regex: "^C(ROD|IER)\\d*$"
+      and_desc_contains: "rodent"
+    pin_rtx_code: "C RODENT CONTRL"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: copesan_inspection
+    description: >
+      Copesan inspections all bucket into PEST-1-98-22 regardless of contract
+      variant. Evidence: CINSP, CINSP-C, COPN -> PEST-1-98-22.
+    matches:
+      source_code_regex: "^(CINSP|COPN)"
+      and_desc_contains_any: ["inspection", "survey"]
+    pin_rtx_code: "PEST-1-98-22"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: copesan_always_active_sentricon
+    description: >
+      Copesan Always Active Sentricon variant -> SENT ADDITIONAL
+      (Sentricon AA Monitoring Additional). Evidence: CAAR -> SENT ADDITIONAL.
+    matches:
+      desc_contains: "always active sentricon"
+      and_source_code_prefix: "C"
+    pin_rtx_code: "SENT ADDITIONAL"
+    pin_pg: "Other Termite Services"
+    pin_jrp: J
+
+  - name: copesan_bat_exclusion
+    description: >
+      Copesan bat exclusion -> BIRD-3-4-3 (BAT EVICTION AND EXCLUSION).
+      Evidence: CBATS -> BIRD-3-4-3.
+    matches:
+      desc_contains: "bat exclusion"
+    pin_rtx_code: "BIRD-3-4-3"
+    pin_pg: "Bird & Bat"
+    pin_jrp: J
+
+  - name: copesan_generic_fallback
+    description: >
+      Other Copesan-prefixed services without a more specific rule. Boost
+      retrieval toward General Pest specialty codes but don't pin — let
+      the LLM decide. Evidence: CAIRS -> Odor Control, CLSE -> Fly,
+      CSAC -> Fly Specialty, CSPID -> Specialty Pest, CSNK -> Wildlife.
+      All these vary; pattern is "look at the second token in description".
+    matches:
+      source_code_prefix: "C"
+      and_desc_contains: "copesan"
+    boost_pg_priority:
+      - "Specialty Pest"
+      - "General Pest"
+      - "Wildlife"
+
+  # ---------------------------------------------------------------------
+  # Residential / Commercial termite variants
+  # ---------------------------------------------------------------------
+  - name: residential_termite_warranty
+    description: >
+      R-prefix Residential Termite Warranty/Renewal codes. Evidence:
+      RSTMA -> TERM-2-6-97 (SENTRICON RENEWAL),
+      RTMA -> TERM-2-6-300 (Annual Termite Renewal RESIDENTIAL).
+    matches:
+      source_code_prefix: "R"
+      and_desc_contains_all: ["residential", "termite", "renewal"]
+    prefer_rtx_with_keyword: ["residential", "renewal"]
+    pin_pg: "Subterranean"
+    pin_jrp: R
+
+  - name: commercial_termite_warranty
+    description: >
+      C-prefix (non-Copesan) Commercial Termite Warranty codes.
+      Evidence: CTMA -> TERM-2-3-1.
+    matches:
+      desc_contains_all: ["commercial", "termite", "warranty"]
+    prefer_rtx_with_keyword: ["commercial", "national"]
+    pin_pg: "Subterranean"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Always Active Sentricon variants (non-Copesan)
+  # ---------------------------------------------------------------------
+  - name: always_active_sentricon_renewal
+    description: >
+      AAR* family — Always Active Sentricon Renewal codes.
+      Evidence: AARC, AARR both -> SENT RENEWAL.
+    matches:
+      source_code_prefix: "AAR"
+    pin_rtx_code: "SENT RENEWAL"
+    pin_pg: "Other Termite Services"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Bed Bug sub-code disambiguation
+  # ---------------------------------------------------------------------
+  - name: bed_bug_contract_vs_special
+    description: >
+      Holders bed-bug services split sharply by "Contract" vs "Special".
+      Contract -> BB-5-10-35 Inspection Maintenance.
+      Special  -> BB-5-1-1 Bed Bug Initial.
+      Evidence: BBC vs BBS.
+    matches:
+      desc_contains_any: ["bed bug"]
+    sub_rules:
+      - if_desc_contains: "contract"
+        pin_rtx_code: "BB-5-10-35"
+        pin_jrp: R
+      - if_desc_contains: "special"
+        pin_rtx_code: "BB-5-1-1"
+        pin_jrp: J
+
+  # ---------------------------------------------------------------------
+  # Mosquito sub-code disambiguation
+  # ---------------------------------------------------------------------
+  - name: mosquito_disambiguation
+    description: >
+      Holders mosquito services pick different RTX codes based on commercial /
+      residential / generic contract / special. Evidence:
+        MCC (generic contract)    -> PEST-1-3-31 (Maintenance)
+        MOS-CC (commercial)       -> PEST-1-3-33 (Commercial Maintenance)
+        MOS-RC (residential)      -> PEST-1-3-19 (Residential)
+        MOSQ (special)            -> PEST-1-3-36 (Special)
+    matches:
+      desc_contains_any: ["mosquito"]
+    sub_rules:
+      - if_desc_contains: "commercial"
+        pin_rtx_code: "PEST-1-3-33"
+        pin_jrp: R
+      - if_desc_contains: "residential"
+        pin_rtx_code: "PEST-1-3-19"
+        pin_jrp: J
+      - if_desc_contains: "special"
+        pin_rtx_code: "PEST-1-3-36"
+        pin_jrp: J
+      - if_desc_contains: "contract"
+        pin_rtx_code: "PEST-1-3-31"
+        pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Animal Trapping = Wildlife
+  # ---------------------------------------------------------------------
+  - name: animal_trapping
+    description: >
+      Holders treats "Animal Trapping" as Wildlife product group, not General
+      Pest. Evidence: RTRAP "Residential Animal Trapping Special" -> PEST-1-4-2.
+    matches:
+      desc_contains_all: ["animal", "trapping"]
+    pin_pg: "Wildlife"
+    pin_jrp: J

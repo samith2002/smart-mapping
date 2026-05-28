@@ -1,0 +1,42 @@
+# Holders-specific glossary additions (layered on top of universal glossary).
+
+abbreviations:
+  # Source-code conventions
+  AAR: "always active sentricon renewal"
+  AARC: "always active sentricon renewal commercial"
+  AARR: "always active sentricon renewal residential"
+  RSTMA: "residential sentricon termite warranty renewal"
+  RSTRM: "residential sentricon termite contract"
+  RTMA: "residential annual termite warranty renewal"
+  CTMA: "commercial annual termite warranty renewal"
+  CTRM: "commercial conventional termite control"
+  RDWD: "residential drywood termite renewal"
+  RDWDI: "residential drywood termite inspection"
+  RTRAP: "residential animal trapping special"
+
+  # Copesan family
+  CIIC: "copesan interior insect control"
+  CIEIC: "copesan interior exterior insect control"
+  CIER: "copesan interior exterior rodent"
+  CROD: "copesan rodent control"
+  CRODEX: "copesan rodent exclusion"
+  CINSP: "copesan inspection"
+  CSAC: "copesan small animal control"
+  CSNK: "copesan snake control"
+  CSPID: "copesan spider control"
+  CBATS: "copesan bat exclusion special"
+  CAIRS: "copesan air scent"
+  CAAR: "copesan always active sentricon"
+  CLSE: "copesan product lease"
+  CCIC: "copesan crawling insect"
+
+  # Misc
+  ESS: "environmental and safety surcharge"
+  MOS-CC: "mosquito contract commercial"
+  MOS-RC: "mosquito contract residential"
+  MCC: "mosquito control by contract"
+  MOSQ: "mosquito control special service"
+  GPC: "general pest control"
+  BBC: "bed bug service contract"
+  BBS: "bed bug service special"
+  HILT: "holders insect light trap service"

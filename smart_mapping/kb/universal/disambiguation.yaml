@@ -1,0 +1,66 @@
+# Universal disambiguation cues — patterns that show up across multiple
+# standalones and resolve sub-code choices within a Product Group.
+
+rules:
+
+  - name: contract_implies_recurring
+    description: >
+      Source descriptions containing "Contract" or codes ending in "-C"
+      typically map to Recurring (maintenance-style) RTX codes within
+      their Product Group. Evidence: BBC -> BB-5-10-35 (Maintenance),
+      BIRD CON -> BIRD-3-6-2 (Maintenance), MCC -> PEST-1-3-31 (Maintenance).
+    matches_any:
+      - desc_contains: "contract"
+      - source_code_suffix: "-C"
+    implies:
+      jrp: R
+      prefer_sub_code_with: ["maintenance", "contract", "recurring"]
+
+  - name: special_implies_job
+    description: >
+      Source descriptions containing "Special" or codes ending in "-S"
+      typically map to Job (initial / corrective / one-time) RTX codes.
+      Evidence: BBS -> BB-5-1-1 (Initial), BIRD SPEC -> BIRD-3-98-95,
+      MOSQ -> PEST-1-3-36 (Special), CRODEX-S -> ESTIMATE ROD EX.
+    matches_any:
+      - desc_contains: "special"
+      - source_code_suffix: "-S"
+    implies:
+      jrp: J
+      prefer_sub_code_with: ["initial", "special", "corrective", "one time"]
+
+  - name: renewal_or_warranty_implies_recurring
+    description: >
+      "Renewal" or "Warranty" in source description -> Recurring (R).
+      Evidence: AARC/AARR, CTMA, RDWD, RSTMA, RTMA all map to R-class.
+    matches_any:
+      - desc_contains: "renewal"
+      - desc_contains: "warranty"
+    implies:
+      jrp: R
+
+  - name: residential_vs_commercial
+    description: >
+      Source-code prefix "R" (residential) and "C" (commercial — when NOT
+      followed by COPESAN context) disambiguate sub-codes within a Product
+      Group. Evidence: RSTMA (res), CTMA (comm) — both Termite renewal but
+      different sub-codes; MOS-RC (residential mosquito), MOS-CC (commercial).
+    matches_any:
+      - source_code_prefix: "R"
+        and_desc_contains: "residential"
+      - source_code_prefix: "C"
+        and_desc_contains: "commercial"
+    implies:
+      prefer_sub_code_with_keyword:
+        residential: ["residential", "single family"]
+        commercial: ["commercial", "multi family", "national"]
+
+  - name: animal_trapping_is_wildlife
+    description: >
+      "Animal Trapping" or "Trapping" + "Animal" in description maps to
+      Wildlife Product Group, not General Pest. Evidence:
+      RTRAP "Residential Animal Trapping Special" -> PEST-1-4-2 (Wildlife).
+    matches_all:
+      - desc_contains_any: ["animal trapping", "trapping animal"]
+    implies:
+      pg: Wildlife

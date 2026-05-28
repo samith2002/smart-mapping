@@ -1,0 +1,254 @@
+"""Step 4 — re-rank with Gemini and produce a structured decision.
+
+The model sees:
+  - source row (standalone, code, description, class)
+  - locked Category
+  - top RTX candidates (within Category)
+  - nearest labeled exemplars (same standalone weighted higher)
+  - glossary excerpt + HowTo rules
+
+It returns a single JSON object: rtx_code, pattern tag, rationale,
+self-rated confidence.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+
+from .kb import RuleHit
+from .normalize import NormalizedInput
+from .retrieve import Exemplar, RtxCandidate
+
+load_dotenv()
+
+
+PATTERN_TAGS = (
+    "direct_match",
+    "family_inheritance",
+    "default_bucket",
+    "branch_inconsistent",
+    "analyst_drift",
+    "gap",
+)
+
+
+@dataclass
+class RerankResult:
+    rtx_code: str
+    pattern: str
+    model_confidence: float       # 0..1 self-rated by LLM
+    rationale: str
+    raw_response: str
+
+
+SYSTEM_INSTRUCTIONS = """You are a domain expert in pest-control service-code mapping for RTX.
+
+RTX is a parent company acquiring standalone pest companies (Greg, Cooper, Assured, etc.).
+Each standalone has its own service codes that must be normalized to RTX codes.
+
+Your job: pick the single best RTX Service Code for the input row, given the
+retrieved candidates and exemplars. Output strict JSON only.
+
+How analysts think (essential rules):
+- RTX is intentionally coarser than standalone codes. Source rows with
+  modality detail (vehicle-mounted, backpack, larvicide vs adulticide) usually
+  collapse to a single parent RTX code. This is INTENTIONAL — not a fallback.
+- Codes with -1, -2, -3 suffixes from the same stem are a FAMILY. All siblings
+  should usually map to the same RTX code. Look at exemplars from the same
+  family before deciding.
+- "Initial" prefixed codes (IN*, INM*) often map differently from recurring
+  siblings. "Initial + modality" often maps to PEST INITIAL SERVICE,
+  but "Initial + program identity" (Plus, Premium) often keeps the pest type.
+- HowTo rules of thumb (apply with caution — exemplars override):
+    * "Maintenance" -> Recurring class
+    * "One Time", "1x", "1 Time", "Special" -> Job class
+    * "Merchandise" / product -> Product class
+    * Application/Treatment is ambiguous — check exemplars.
+- Bank fees, NSF charges, adjustments without a real RTX code map to that
+  standalone's default bucket (often General Pest Corrective) — emit
+  pattern=default_bucket with low confidence.
+
+Pattern tags (pick exactly one):
+- direct_match: RTX has a code that semantically matches.
+- family_inheritance: matched because siblings in the source family map here.
+- default_bucket: no real RTX fit; using standalone's fallback bucket.
+- branch_inconsistent: similar concepts mapped differently across standalones;
+  flag for review.
+- analyst_drift: a more specific RTX code exists but historical mappings used
+  a generic one; recommend the better code but note the historical choice.
+- gap: no RTX code fits well; needs new RTX code or stakeholder review.
+
+Return STRICT JSON in this shape:
+{
+  "rtx_code": "string (must be one of the candidate codes or from exemplars)",
+  "pattern": "one of: direct_match|family_inheritance|default_bucket|branch_inconsistent|analyst_drift|gap",
+  "model_confidence": 0.0,
+  "rationale": "1-3 sentences explaining the choice in plain English"
+}
+No prose outside the JSON.
+"""
+
+
+def _candidate_block(cands: list[RtxCandidate]) -> str:
+    if not cands:
+        return "(none)"
+    return "\n".join(
+        f"- {c.rtx_code} | {c.rtx_description} | "
+        f"{c.category} / {c.product_group} / {c.service_line} | class {c.rtx_class}"
+        for c in cands
+    )
+
+
+def _exemplar_block(exs: list[Exemplar]) -> str:
+    if not exs:
+        return "(none)"
+    return "\n".join(
+        f"- [{e.standalone}] {e.source_code} \"{e.source_description}\" "
+        f"-> {e.rtx_code} ({e.rtx_description}) | "
+        f"{e.product_group} / {e.service_line} / {e.rtx_class}"
+        for e in exs
+    )
+
+
+def _kb_rules_block(hits: list[RuleHit]) -> str:
+    if not hits:
+        return "(no domain rules matched this row)"
+    lines = []
+    for h in hits:
+        bits = [f"- [{h.source}] {h.name}: {h.description.strip()[:140]}"]
+        if h.suggested_rtx_code:
+            bits.append(f"    suggested RTX code: {h.suggested_rtx_code}")
+        if h.suggested_pg:
+            bits.append(f"    suggested Product Group: {h.suggested_pg}")
+        if h.suggested_jrp:
+            bits.append(f"    suggested J/R/P: {h.suggested_jrp}")
+        if h.drift_alternative:
+            bits.append(
+                f"    drift alternative: '{h.drift_alternative}' — "
+                f"{h.drift_note or 'a more specific RTX code is available'}"
+            )
+        lines.append("\n".join(bits))
+    return "\n".join(lines)
+
+
+def build_prompt(
+    norm: NormalizedInput,
+    category: str,
+    rtx_candidates: list[RtxCandidate],
+    exemplars: list[Exemplar],
+    rule_hits: list[RuleHit] | None = None,
+) -> str:
+    rule_hits = rule_hits or []
+    return f"""INPUT ROW
+- standalone: {norm.standalone}
+- source_code: {norm.source_code}
+- source_description: {norm.source_description}
+- source_class: {norm.source_class or '(none)'}
+- prefix_tag: {norm.prefix_tag or '(none)'}
+- suffix_tag: {norm.suffix_tag or '(none)'}
+- family_stem: {norm.family_stem or '(none)'}
+- normalized_text: {norm.normalized_text}
+
+LOCKED CATEGORY: {category}
+
+DOMAIN RULES THAT MATCHED THIS ROW (suggestions and context, not commands):
+{_kb_rules_block(rule_hits)}
+
+RTX CANDIDATES (from catalog, within Category; KB boosts already applied to ranking):
+{_candidate_block(rtx_candidates)}
+
+LABELED EXEMPLARS (previous mappings; same-standalone weighted higher):
+{_exemplar_block(exemplars)}
+
+How to combine these signals:
+- The DOMAIN RULES tell you how analysts typically handle codes like this one.
+  When a rule suggests an RTX code or Product Group, prefer it UNLESS the
+  exemplars or your judgment of the description say otherwise.
+- If a rule has a drift_alternative, the analyst convention may have used a
+  generic code when a more specific one exists. Pick the convention if
+  exemplars agree, but tag pattern=analyst_drift and mention the alternative
+  in the rationale.
+- Exemplars from the SAME standalone are stronger evidence than cross-tenant.
+- If no signal converges, escalate by picking the closest match and setting
+  pattern=gap with a low model_confidence.
+
+Pick the best RTX code and return the JSON object specified."""
+
+
+_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
+def _parse_json(text: str) -> dict:
+    m = _JSON_RE.search(text)
+    if not m:
+        raise ValueError(f"No JSON found in response: {text[:200]}")
+    return json.loads(m.group(0))
+
+
+def rerank(
+    norm: NormalizedInput,
+    category: str,
+    rtx_candidates: list[RtxCandidate],
+    exemplars: list[Exemplar],
+    rule_hits: list[RuleHit] | None = None,
+    *,
+    model_name: str | None = None,
+) -> RerankResult:
+    import google.generativeai as genai
+
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY not set. Add it to .env.")
+
+    genai.configure(api_key=api_key)
+    model_name = model_name or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model = genai.GenerativeModel(
+        model_name=model_name,
+        system_instruction=SYSTEM_INSTRUCTIONS,
+        generation_config={
+            "temperature": 0.1,
+            "response_mime_type": "application/json",
+        },
+    )
+
+    prompt = build_prompt(norm, category, rtx_candidates, exemplars, rule_hits)
+    resp = model.generate_content(prompt)
+    raw = resp.text or ""
+    data = _parse_json(raw)
+
+    return RerankResult(
+        rtx_code=str(data.get("rtx_code", "")).strip(),
+        pattern=str(data.get("pattern", "direct_match")).strip(),
+        model_confidence=float(data.get("model_confidence", 0.0)),
+        rationale=str(data.get("rationale", "")).strip(),
+        raw_response=raw,
+    )
+
+
+if __name__ == "__main__":
+    from .category import pin_category
+    from .normalize import normalize
+    from .retrieve import get_retriever
+
+    r = get_retriever()
+    samples = [
+        ("greg", "MSQ-2", "Vehicle Mounted Adulticide Application", None),
+        ("greg", "NSF1", "Bank Charges for NSF Check - First Run", None),
+        ("greg", "CLEAN", "Clean Out", None),
+        ("assured", "BBCRYO", "Cryo BB Treatment", "SPECIAL SERVICE - BED BUGS"),
+    ]
+    for standalone, code, desc, klass in samples:
+        n = normalize(standalone=standalone, source_code=code,
+                      source_description=desc, source_class=klass)
+        cp = pin_category(n)
+        cands = r.rtx_top_k(n, cp.category, k=8)
+        exs = r.exemplars_top_k(n, k=6)
+        result = rerank(n, cp.category, cands, exs)
+        print(f"\n{code}: {desc}")
+        print(f"  → {result.rtx_code}  [{result.pattern}, conf {result.model_confidence:.2f}]")
+        print(f"  rationale: {result.rationale}")

@@ -1,0 +1,366 @@
+# Schendel source-code patterns. Mined from schendel_devcodes ground truth.
+#
+# TENANT-LEVEL LEARNING (important):
+#   For Schendel, Commercial vs Residential does NOT change the RTX code
+#   (40 of 42 com/res pairs map identically). So rules here key on
+#   MODALITY and RECURRENCE, not on com/res. This differs from Holders.
+#
+# Suggestions act as retrieval boosts + LLM hints, never hard pins.
+
+patterns:
+
+  # =====================================================================
+  # TQA — "Total Quality Assurance" general pest, priced by FREQUENCY.
+  # The frequency word in the description maps to a "PC <freq>" RTX code.
+  # This is a genuine pattern (frequency -> PC code), not a per-row lookup.
+  # =====================================================================
+  - name: tqa_frequency_monthly
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains: "monthly"
+    prefer_rtx_with_keyword: ["monthly"]
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: tqa_frequency_weekly
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains: "weekly"
+    prefer_rtx_with_keyword: ["weekly"]
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: tqa_frequency_quarterly
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains: "quarterly"
+    prefer_rtx_with_keyword: ["quarter"]
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: tqa_frequency_eom
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains: "every other month"
+    prefer_rtx_with_keyword: ["every other month", "eom"]
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: tqa_frequency_semi_annual
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains: "semi annual"
+    prefer_rtx_with_keyword: ["twice a year", "2x year"]
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: tqa_frequency_semi_monthly
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains: "semi monthly"
+    prefer_rtx_with_keyword: ["twice monthly", "2x mont"]
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: tqa_frequency_tri_annual
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains: "tri annual"
+    prefer_rtx_with_keyword: ["three a year", "3x year"]
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: tqa_onetime
+    matches:
+      source_code_prefix: "TQA"
+      and_desc_contains_any: ["one time", "1 time", "1-time"]
+    pin_rtx_code: "PEST-1-1-1"
+    pin_pg: "General Pest"
+    pin_jrp: J
+
+  # =====================================================================
+  # BB — Bed Bug. Sub-code driven by MODALITY + RECURRENCE, not com/res.
+  # =====================================================================
+  - name: bb_recurring_chemical_family
+    description: >
+      Bed bug recurring / maintenance services (chemical, non-chemical,
+      heat-recurring, proactive, protect, aprehend) -> BB-5-5-32.
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains_any: ["recurring", "proactive", "protection", "aprehend", "maintenance"]
+    pin_rtx_code: "BB-5-5-32"
+    pin_pg: "Bed Bug"
+    pin_jrp: R
+  - name: bb_onetime_chemical
+    description: "Bed bug chemical/non-chemical one-time -> BB-5-5-34 (conventional corrective)."
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains_any: ["1 time", "1x", "one time"]
+    prefer_rtx_with_keyword: ["conventional", "corrective"]
+    pin_rtx_code: "BB-5-5-34"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+  - name: bb_heat
+    description: "Bed bug heat / reheat services -> BB-5-5-43 (heat corrective)."
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains_any: ["heat", "reheat"]
+    pin_rtx_code: "BB-5-5-43"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+  - name: bb_followup
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains: "follow up"
+    pin_rtx_code: "BB-5-98-93"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+  - name: bb_inspection
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains: "inspection"
+    prefer_rtx_with_keyword: ["inspection"]
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+  - name: bb_containment
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains: "containment"
+    pin_rtx_code: "BB-5-5-49"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+
+  # =====================================================================
+  # COP — Copesan. NOTE: unlike Holders, Schendel maps Copesan to STANDARD
+  # PEST codes, NOT the "C <x>" family. Tenant difference; do not reuse
+  # Holders' C-prefix boost here.
+  # =====================================================================
+  - name: cop_insect_general
+    matches:
+      source_code_prefix: "COP"
+      and_desc_contains_any: ["interior insect", "exterior insect", "interior & exterior insect"]
+    pin_rtx_code: "PEST-1-5-2"
+    pin_pg: "General Pest"
+    pin_jrp: R
+  - name: cop_rodent
+    matches:
+      source_code_prefix: "COP"
+      and_desc_contains: "rodent"
+    prefer_rtx_with_keyword: ["rodent"]
+    pin_pg: "General Pest"
+  - name: cop_fly
+    matches:
+      source_code_prefix: "COP"
+      and_desc_contains_any: ["fly control", "ilt"]
+    pin_pg: "Fly"
+    pin_jrp: R
+
+  # =====================================================================
+  # TT — Trelona termite bait. Curative vs Preventative drives the code.
+  # All Recurring.
+  # =====================================================================
+  - name: tt_bait_curative
+    matches:
+      source_code_prefix: "TT"
+      and_desc_contains_all: ["bait", "curative"]
+    pin_rtx_code: "TERM-2-6-208"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: tt_bait_preventative
+    matches:
+      source_code_prefix: "TT"
+      and_desc_contains_all: ["bait", "prevent"]
+    pin_rtx_code: "TERM-2-6-206"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: tt_inspection_curative
+    matches:
+      source_code_prefix: "TT"
+      and_desc_contains_all: ["inspection", "curative"]
+    pin_rtx_code: "TERM-2-6-209"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: tt_inspection_preventative
+    matches:
+      source_code_prefix: "TT"
+      and_desc_contains_all: ["inspection", "prevent"]
+    pin_rtx_code: "TERM-2-6-207"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: tt_renewal
+    matches:
+      source_code_prefix: "TT"
+      and_desc_contains: "renewal"
+    pin_rtx_code: "TERM-2-3-1"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+
+  # =====================================================================
+  # SWAT — Lawn / vegetation. 1X vs Recurring drives the code.
+  # =====================================================================
+  - name: swat_turf_pc
+    matches:
+      source_code_prefix: "SWAT"
+      and_desc_contains_any: ["turf pest", "pest control"]
+    pin_pg: "Lawn Care"
+  - name: swat_weed
+    matches:
+      source_code_prefix: "SWAT"
+      and_desc_contains: "weed"
+    prefer_rtx_with_keyword: ["weed"]
+    pin_pg: "Lawn Care"
+  - name: swat_fertilization
+    matches:
+      source_code_prefix: "SWAT"
+      and_desc_contains: "fertilization"
+    prefer_rtx_with_keyword: ["fertiliz"]
+    pin_pg: "Lawn Care"
+
+  # =====================================================================
+  # Bundles / programs that collapse to one code regardless of tier.
+  # =====================================================================
+  - name: vip_bundle
+    description: "All VIP tiers (Gold/Platinum/Silver/UpSale) -> Z-VIP BUNDLE."
+    matches:
+      source_code_prefix: "VIP"
+    pin_rtx_code: "Z-VIP BUNDLE"
+    pin_pg: "Specialty Pest"
+    pin_jrp: R
+  - name: fresheffect_air
+    description: "All FreshEffect air/hygiene products -> AIR-13-9-1 (Product)."
+    matches:
+      source_code_prefix: "EF"
+    pin_rtx_code: "AIR-13-9-1"
+    pin_pg: "Hygiene"
+    pin_jrp: P
+  - name: premium_pest
+    description: "Premium Plus general programs -> PREMIUM PEST (Specialty Pest Maintenance)."
+    matches:
+      source_code_regex: "^X?PREM"
+      and_desc_contains: "premium plus"
+    pin_rtx_code: "PREMIUM PEST"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  # =====================================================================
+  # Disinfecting
+  # =====================================================================
+  - name: disinfecting
+    matches:
+      source_code_prefix: "DSFT"
+      and_desc_contains: "disinfecting"
+    prefer_rtx_with_keyword: ["disinf"]
+    pin_pg: "Hygiene"
+
+  # =====================================================================
+  # T — general termite family (prefix "T " with a space; distinct from TT
+  # and TQA). Curative vs Preventative, Sentricon vs Liquid, and action
+  # (bait / inspection / treatment / renewal) drive the code.
+  # NOTE: prefix is "T " (T + space) so it never catches TT* or TQA*.
+  # =====================================================================
+  - name: t_sentricon_renewal
+    description: "Termite Sentricon renewal -> SENT RENEWAL (worded code)."
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_all: ["sentricon", "renewal"]
+    pin_rtx_code: "SENT RENEWAL"
+    pin_pg: "Other Termite Services"
+    pin_jrp: R
+  - name: t_annual_warranty_renewal
+    description: "Termite annual warranty renewal (non-Sentricon) -> TERM-2-6-300."
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_all: ["annual", "renewal"]
+    pin_rtx_code: "TERM-2-6-300"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: t_bait_sentricon_curative
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_all: ["bait", "sentricon", "curative"]
+    pin_rtx_code: "TERM-2-2-38"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: t_bait_sentricon_preventative
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_all: ["bait", "sentricon", "prevent"]
+    pin_rtx_code: "TERM-2-2-40"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: t_sentricon_inspection
+    description: "Termite Sentricon inspection (curative or preventative) -> TERM-2-6-97."
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_all: ["sentricon", "inspection"]
+    pin_rtx_code: "TERM-2-6-97"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: t_callback_or_liquid_inspection
+    description: "Termite callback / liquid inspection -> TERM-2-98-26."
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_any: ["callback inspection", "liquid inspection"]
+    pin_rtx_code: "TERM-2-98-26"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: t_advance_inspection
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains: "advance inspection"
+    pin_rtx_code: "TERM-2-98-6"
+    pin_pg: "Other Termite Services"
+    pin_jrp: R
+  - name: t_liquid_treatment
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_all: ["liquid", "treatment"]
+    pin_rtx_code: "TERM-2-6-36"
+    pin_pg: "Other Termite Services"
+    pin_jrp: J
+  - name: t_pretreat
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains: "pretreat"
+    pin_rtx_code: "TERM-2-5-13"
+    pin_pg: "Subterranean"
+    pin_jrp: J
+  - name: t_followup_interior_inspection
+    matches:
+      source_code_prefix: "T "
+      and_desc_contains_all: ["followup", "inspection"]
+    pin_rtx_code: "TERM-2-98-12"
+    pin_pg: "Subterranean"
+    pin_jrp: J
+
+  # =====================================================================
+  # FOG — fogging services map to Bird & Bat fogging codes (not Pest).
+  # =====================================================================
+  - name: fogging_bird
+    description: "Fogging services -> BIRD-3-3-11 (1X) / BIRD-3-3-12 (recurring)."
+    matches:
+      source_code_prefix: "FOG"
+    prefer_rtx_with_keyword: ["fog"]
+    pin_pg: "Bird & Bat"
+
+  # =====================================================================
+  # FUME structural -> Stored Product Pest fumigation
+  # =====================================================================
+  - name: fumigation_structural
+    matches:
+      source_code_regex: "^FUME"
+      and_desc_contains: "structural"
+    pin_rtx_code: "PEST-1-7-1"
+    pin_pg: "Stored Product Pest"
+    pin_jrp: J
+
+  # =====================================================================
+  # UPSALE pest -> Home & Bldg Solutions upsale codes
+  # =====================================================================
+  - name: upsale_pest_onetime
+    matches:
+      source_code_regex: "^UPSALE.*1XP"
+    prefer_rtx_with_keyword: ["upsale", "additional"]
+    pin_pg: "Home & Bldg Solutions"
+    pin_jrp: J
+
+  # =====================================================================
+  # WASP -> filed under Fly product group in RTX
+  # =====================================================================
+  - name: wasp_is_fly
+    matches:
+      source_code_prefix: "WASP"
+    pin_pg: "Fly"

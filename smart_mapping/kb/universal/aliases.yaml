@@ -1,0 +1,23 @@
+# Universal aliases — RTX codes that point to the same service.
+# Treat as semantically equivalent during matching and evaluation.
+#
+# Evidence: derived from RTX_TERM_Reference_sheet.xlsx + cross-tenant patterns.
+# When the engine picks one and the human picks another, count as a match.
+
+aliases:
+  - group: sentricon_renewal
+    description: Sentricon Renewal — RTX catalog has both a worded code and a structured code for the same service.
+    equivalent_codes: ["SENT RENEWAL", "TERM-2-6-97"]
+    shared_description: "Sentricon Renewal"
+    pg: "Other Termite Services"
+    class: 372R
+
+  - group: sentricon_install
+    equivalent_codes: ["SENT INSTALL", "TERM-2-6-98"]
+    shared_description: "Sentricon Install"
+    pg: "Other Termite Services"
+
+  - group: sentricon_additional
+    equivalent_codes: ["SENT ADDITIONAL"]
+    shared_description: "Sentricon AA Monitoring Additional"
+    pg: "Other Termite Services"

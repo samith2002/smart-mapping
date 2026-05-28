@@ -1,0 +1,40 @@
+# Schendel default buckets — accounting / non-service rows.
+
+defaults:
+
+  - name: bad_debt_recovery
+    description: "BD-REC-* (bad debt recovery, pest or termite) -> COLLECTION-PAID."
+    matches:
+      source_code_prefix: "BD-REC"
+    pin_rtx_code: "COLLECTION-PAID"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+
+  - name: copesan_callback
+    description: "Copesan call-back -> OPPORTUNITY CAL (opportunity call)."
+    matches:
+      source_code_prefix: "COP"
+      and_desc_contains: "call back"
+    pin_rtx_code: "OPPORTUNITY CAL"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+
+  - name: trip_charge
+    description: "Trip charges -> PEST-1-98-10 (Trip Charge)."
+    matches:
+      desc_contains: "trip charge"
+    pin_rtx_code: "PEST-1-98-10"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+
+  - name: returned_check_fee
+    description: >
+      Returned check / NSF fees. No dedicated Schendel exemplar yet; route
+      to finance-charge family and flag for review.
+    matches:
+      desc_contains_any: ["returned check", "nsf"]
+    pin_rtx_code: "FC"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+    drift_alternative: "COLLECTION-FEE"
+    drift_note: "Returned-check fees may belong in a collection-fee code; confirm with analyst."

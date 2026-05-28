@@ -1,0 +1,29 @@
+# Holders-specific default buckets — where unclear/financial rows land.
+
+defaults:
+
+  - name: env_safety_surcharge_to_fc
+    description: >
+      Holders maps Environmental and Safety Surcharge codes to FC
+      (Finance Charges), even though a dedicated "ES SURCHARGE" RTX
+      code exists. Evidence: ESS5, ESS7 -> FC.
+      This is ANALYST DRIFT: the engine should match the Holders
+      convention BUT surface "ES SURCHARGE" as a better alternative.
+    matches:
+      source_code_prefix: "ESS"
+      and_desc_contains: "environmental and safety surcharge"
+    pin_rtx_code: "FC"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+    drift_alternative: "ES SURCHARGE"
+    drift_note: "Holders convention is to bucket ES surcharges into FC. RTX has a dedicated 'ES SURCHARGE' code that is semantically more specific."
+
+  - name: copesan_inspection_default
+    description: >
+      Any Copesan inspection / survey variant defaults to PEST-1-98-22.
+      Evidence: CINSP, CINSP-C, COPN.
+    matches:
+      source_code_prefix: "COPN"
+    pin_rtx_code: "PEST-1-98-22"
+    pin_pg: "General Pest"
+    pin_jrp: R

@@ -1,0 +1,32 @@
+# Schendel-specific glossary (layered on top of universal glossary).
+# Mined from schendel_devcodes human-filled mappings.
+
+abbreviations:
+  # Source-code family stems
+  tqa: "total quality assurance"
+  tt: "termite trelona bait"
+  cop: "copesan"
+  swat: "swat lawn"
+  ef: "fresh effect air"
+  dsft: "disinfecting service"
+  fume: "fumigation"
+  vip: "schendel vip bundle"
+  upsale: "upsale add on service"
+  prem: "premium pest"
+  xprem: "premium pest"
+  bd-rec: "bad debt recovery"
+  intcp: "intercept"
+  pactive: "proactive"
+  nochem: "non chemical"
+  reheat: "reheat"
+  k9: "canine inspection"
+
+  # Frequency words (TQA family)
+  eom: "every other month"
+  eow: "every other week"
+  qrtly: "quarterly"
+  wkly: "weekly"
+  "semi a": "semi annual"
+  "semi m": "semi monthly"
+  "tri a": "tri annual"
+  msi: "monthly service invoice"

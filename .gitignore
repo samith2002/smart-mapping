@@ -1,0 +1,28 @@
+# Secrets
+.env
+*.local.env
+
+# Data files — Excel inputs and generated comparison outputs
+*.xlsx
+*.xls
+
+# Generated mapping artifacts
+*.csv
+*.log
+*.progress.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
