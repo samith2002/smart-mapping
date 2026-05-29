@@ -1,0 +1,147 @@
+# Greg-specific patterns mined from the verified prod_mappings.
+#
+# Greg's exemplars ARE already in the corpus, so most of the time retrieval
+# alone gets the right answer. This KB exists to:
+#   1. Document Greg's conventions in YAML (auditable),
+#   2. Provide hard fallbacks when retrieval drifts,
+#   3. Capture patterns that may generalize to other tenants.
+
+patterns:
+
+  # ---------------------------------------------------------------------
+  # PP* — Greg's Payment Plan codes. 30/30 -> PEST-1-5-2.
+  # ---------------------------------------------------------------------
+  - name: payment_plan
+    description: "PP-numbered codes -> general pest maintenance (recurring billing line)."
+    matches:
+      source_code_regex: "^PP[0-9]"
+    pin_rtx_code: "PEST-1-5-2"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # MSQ family — mosquito. The MSQ-1..8 family discussed earlier.
+  # 13/14 -> PEST-1-3-31 (Mosquito Maintenance, Recurring).
+  # ---------------------------------------------------------------------
+  - name: msq_family
+    description: "MSQ-numbered mosquito services -> Mosquito Maintenance (the classic family collapse)."
+    matches:
+      source_code_regex: "^MSQ([-_ ]?[0-9]|$|[- ])"
+    pin_rtx_code: "PEST-1-3-31"
+    pin_pg: "Mosquito&Tick"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # OSMSQ — one-shot mosquito -> Mosquito Corrective. 3/3.
+  # ---------------------------------------------------------------------
+  - name: osmsq_one_shot_mosquito
+    matches:
+      source_code_prefix: "OSMSQ"
+    pin_rtx_code: "PEST-1-3-3"
+    pin_pg: "Mosquito&Tick"
+    pin_jrp: J
+
+  # ---------------------------------------------------------------------
+  # INM family — INM-1..8 (modality-tagged initials) -> generic PEST INITIAL,
+  # INM/INM-PLUS/INM-PREM (program identity preserved) -> Mosquito Corrective.
+  # ---------------------------------------------------------------------
+  - name: inm_numbered_initial
+    description: "INM-1..8 (initial vehicle/backpack/etc.) -> PEST INITIAL SERVICE."
+    matches:
+      source_code_regex: "^INM-[0-9]"
+    pin_rtx_code: "PEST-1-1-1"
+    pin_pg: "General Pest"
+    pin_jrp: J
+
+  - name: inm_program_keeps_mosquito
+    description: "Bare INM / INM-PLUS / INM-PREM / INMOSQ keep mosquito identity -> Mosquito Corrective."
+    matches:
+      source_code_regex: "^INM(OSQ|-PLUS|-PREM|$)"
+    pin_rtx_code: "PEST-1-3-3"
+    pin_pg: "Mosquito&Tick"
+    pin_jrp: J
+
+  # ---------------------------------------------------------------------
+  # K9 family — bed bug canine. 7 codes.
+  # ---------------------------------------------------------------------
+  - name: k9_initial_or_oneshot
+    description: "INK9 / OSK9 (initial or one-shot K9) -> Bed Bug K9 Inspection."
+    matches:
+      source_code_regex: "^(IN|OS)K9$"
+    pin_rtx_code: "BB-5-5-40"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+
+  - name: k9_recurring
+    description: "K9 / AK9 / MK9 / QK9 / SAK9 (annual/monthly/qtrly/semi-annual K9) -> Bed Bug K9 Recurring."
+    matches:
+      source_code_regex: "^([AQS]A?M?|MQ?S?A?)?K9$"
+    pin_rtx_code: "BB-5-5-42"
+    pin_pg: "Bed Bug"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Z* (lowercase z-) — Greg's "outpost / 7-step / lawn / odd jobs" codes.
+  # 50/53 -> PEST-1-5-1, 3 -> SENT MONITORING (z-QSM*).
+  # ---------------------------------------------------------------------
+  - name: z_sentricon_monitoring
+    description: "z-QSM* = Quarterly Sentricon Maintenance -> SENT MONITORING."
+    matches:
+      source_code_regex: "^[zZ]-?QSM"
+    pin_rtx_code: "SENT MONITORING"
+    pin_pg: "Other Termite Services"
+    pin_jrp: R
+
+  - name: z_default_bucket
+    description: "All other z-* codes (outpost / 7-step / lawn / odd jobs) -> default Pest Corrective."
+    matches:
+      source_code_regex: "^[zZ]-"
+      exclude_if_desc_contains: ["sentricon", "qtrly"]
+    pin_rtx_code: "PEST-1-5-1"
+    pin_pg: "General Pest"
+    pin_jrp: J
+
+  # ---------------------------------------------------------------------
+  # ESS — Environmental & Safety Surcharge. 5/5 -> ES SURCHARGE.
+  # (Note: differs from Holders, where dev maps ESS -> FC. Per-tenant.)
+  # ---------------------------------------------------------------------
+  - name: env_safety_surcharge
+    matches:
+      source_code_regex: "^ESS[0-9P]?$"
+    pin_rtx_code: "ES SURCHARGE"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # ESR family — Extra Service Request. Numeric ESRs and follow-ups -> PEST-1-98-95.
+  # Special routings: ESR-CO (cleanout), ESR-BB* (bed bug), ESR30 (bird), ESR31 (bed bug).
+  # ---------------------------------------------------------------------
+  - name: esr_cleanout
+    matches:
+      source_code_regex: "^ESR-CO$"
+    pin_rtx_code: "PEST-1-5-44"
+    pin_pg: "Home & Bldg Solutions"
+    pin_jrp: J
+
+  - name: esr_bedbug
+    description: "ESR-BBH / ESR-BBL / ESR31 -> Bed Bug ESR."
+    matches:
+      source_code_regex: "^(ESR-BB[HL]|ESR31)$"
+    pin_rtx_code: "BB-5-98-95"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+
+  - name: esr_bird
+    matches:
+      source_code_regex: "^ESR30$"
+    pin_rtx_code: "BIRD-3-6-1"
+    pin_pg: "Bird & Bat"
+    pin_jrp: J
+
+  - name: esr_numbered_default
+    description: "Generic numeric ESR (incl. -FU2/-FU3 follow-ups) -> Pest Retreat ESR."
+    matches:
+      source_code_regex: "^ESR[0-9]+(-FU[0-9]+)?$"
+    pin_rtx_code: "PEST-1-98-95"
+    pin_pg: "General Pest"
+    pin_jrp: J
