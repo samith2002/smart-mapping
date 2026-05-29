@@ -123,11 +123,19 @@ patterns:
     pin_pg: "Home & Bldg Solutions"
     pin_jrp: J
 
-  - name: esr_bedbug
-    description: "ESR-BBH / ESR-BBL / ESR31 -> Bed Bug ESR."
+  - name: esr_bedbug_retreat
+    description: "ESR-BBH / ESR-BBL (bed bug heat/liquid retreats) -> Bed Bug Retreat ESR."
     matches:
-      source_code_regex: "^(ESR-BB[HL]|ESR31)$"
+      source_code_regex: "^ESR-BB[HL]$"
     pin_rtx_code: "BB-5-98-95"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+
+  - name: esr_bedbug_followup
+    description: "ESR31 (ESR-BEDBUGS) -> Bed Bug Follow Up Corrective (not the retreat code)."
+    matches:
+      source_code_regex: "^ESR31$"
+    pin_rtx_code: "BB-5-98-93"
     pin_pg: "Bed Bug"
     pin_jrp: J
 
