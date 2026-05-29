@@ -114,7 +114,22 @@ def cmd_batch(args):
 
     log(f"BATCH DONE | ok={n_ok} err={n_err} escalate={n_escalate} | "
         f"out={out_path}")
-    print(f"\nWrote {n_ok + n_err} rows to {out_path}")
+
+    # xlsx is the preferred deliverable format. Keep the CSV for the live
+    # incremental write, then convert to xlsx under outputs/ and drop the CSV.
+    final_path = out_path
+    try:
+        import pandas as pd
+        outputs_dir = Path(__file__).resolve().parent / "outputs"
+        outputs_dir.mkdir(exist_ok=True)
+        xlsx_path = outputs_dir / (out_path.stem + ".xlsx")
+        pd.read_csv(out_path, dtype=str, keep_default_na=False).to_excel(xlsx_path, index=False)
+        out_path.unlink()  # remove the intermediate CSV
+        final_path = xlsx_path
+    except Exception as exc:
+        log(f"NOTE: could not convert to xlsx ({exc}); CSV kept at {out_path}")
+
+    print(f"\nWrote {n_ok + n_err} rows to {final_path}")
     print(f"  auto-mapped: {n_ok - n_escalate}")
     print(f"  needs review (escalate=True): {n_escalate}")
     print(f"  errors: {n_err}")

@@ -137,8 +137,13 @@ def _load_cooper_mappings() -> pd.DataFrame:
 
 
 def load_mappings() -> pd.DataFrame:
-    """Unified labeled (standalone → RTX) corpus across all standalones."""
-    parts = [_load_assured_mappings(), _load_greg_mappings(), _load_cooper_mappings()]
+    """Unified labeled (standalone → RTX) corpus across all standalones.
+
+    Only VERIFIED standalones are used as exemplars — unverified mappings
+    could propagate errors. Assured is excluded while still under review;
+    re-add ``_load_assured_mappings()`` here once it is signed off.
+    """
+    parts = [_load_greg_mappings(), _load_cooper_mappings()]
     cols = ["standalone", "source_code", "source_description",
             "rtx_code", "rtx_description", "category", "product_group",
             "service_line", "rtx_class"]

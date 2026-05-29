@@ -2,9 +2,13 @@
 .env
 *.local.env
 
-# Data files — Excel inputs and generated comparison outputs
+# Data files — Excel inputs (proprietary source data stays out of the repo)
 *.xlsx
 *.xls
+
+# ...but DO track the pipeline's mapping outputs (xlsx) under outputs/
+!smart_mapping/outputs/
+!smart_mapping/outputs/*.xlsx
 
 # Generated presentation + Office temp/lock files
 *.pptx
