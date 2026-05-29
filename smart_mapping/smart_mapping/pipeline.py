@@ -72,10 +72,6 @@ def _rtx_lookup(retriever: Retriever, rtx_code: str) -> dict:
     df = retriever.ds.rtx
     hit = df[df["rtx_code"].astype(str).str.strip() == str(rtx_code).strip()]
     if len(hit) == 0:
-        # Try the RNAPP secondary catalog
-        df2 = retriever.ds.rnapp
-        hit = df2[df2["rtx_code"].astype(str).str.strip() == str(rtx_code).strip()]
-    if len(hit) == 0:
         return {}
     row = hit.iloc[0]
     return {

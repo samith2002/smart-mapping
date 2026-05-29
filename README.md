@@ -102,8 +102,7 @@ smart mapping/                        (repo root)
 ├── README.md
 ├── input/                            # everything needed to RUN (tracked)
 │   ├── RTX_TERM_Reference_sheet.xlsx      # the RTX catalog (source of truth)
-│   ├── prod_mappings.xlsx                 # Greg + Cooper exemplars
-│   ├── AssuredServiceCode_RNAPPSC_MAPPED 1.xlsx  # RNAPP secondary catalog
+│   ├── prod_mappings.xlsx                 # Greg + Cooper exemplars (verified)
 │   ├── HoldersDevCodes.xlsx               # standalone source files to map
 │   ├── schendel_devcodes.xlsx
 │   └── oconnor_unmapped.xlsx

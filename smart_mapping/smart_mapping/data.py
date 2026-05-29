@@ -12,15 +12,13 @@ import pandas as pd
 DATA_DIR = Path(__file__).resolve().parents[2] / "input"
 
 RTX_FILE = DATA_DIR / "RTX_TERM_Reference_sheet.xlsx"
-ASSURED_FILE = DATA_DIR / "AssuredServiceCode_RNAPPSC_MAPPED 1.xlsx"
 PROD_FILE = DATA_DIR / "prod_mappings.xlsx"
 
 
 @dataclass
 class Dataset:
-    rtx: pd.DataFrame          # canonical catalog
-    mappings: pd.DataFrame     # labeled standalone → RTX rows
-    rnapp: pd.DataFrame        # secondary catalog from Assured workbook
+    rtx: pd.DataFrame          # canonical catalog (single source of truth)
+    mappings: pd.DataFrame     # labeled standalone → RTX rows (verified exemplars)
 
 
 def load_rtx() -> pd.DataFrame:
@@ -48,51 +46,6 @@ def load_rtx() -> pd.DataFrame:
     df = df.dropna(subset=["rtx_code"]).reset_index(drop=True)
     df["rtx_code"] = df["rtx_code"].astype(str).str.strip()
     return df
-
-
-def load_rnapp() -> pd.DataFrame:
-    """Secondary catalog inside the Assured workbook — older but richer J/R/P info."""
-    df = pd.read_excel(ASSURED_FILE, sheet_name="RNAPPServiceCodes")
-    df = df.rename(columns={
-        "Service_Code": "rtx_code",
-        "Service_Code_Description": "rtx_description",
-        "Type": "type",
-        "Category": "category",
-        "Product_Group": "product_group",
-        "Service_Line": "service_line",
-        "LOB": "lob",
-        "Service Class Code": "rtx_class",
-        "J/R/P - Job/Recurring/Product/Discount": "jrp",
-        "LOB_Description": "lob_description",
-    })
-    df = df.dropna(subset=["rtx_code"]).reset_index(drop=True)
-    df["rtx_code"] = df["rtx_code"].astype(str).str.strip()
-    return df
-
-
-def _load_assured_mappings() -> pd.DataFrame:
-    df = pd.read_excel(ASSURED_FILE, sheet_name="AssuredServiceCodes")
-    df = df.rename(columns={
-        "Service": "source_code",
-        "Description": "source_description",
-        "Class": "source_class",
-        "Class Description": "source_class_description",
-        "NeedMapped - RNA PP Service Code (Column A on next tab)": "rtx_code",
-        "RNA Service Description": "rtx_description",
-        "Product Group": "product_group",
-        "Service Line": "service_line",
-        "J/R/P": "jrp",
-        "Confidence %": "confidence",
-        "Notes": "notes",
-    })
-    df["standalone"] = "assured"
-    # Only keep rows that actually have a mapping
-    df = df.dropna(subset=["source_code"]).reset_index(drop=True)
-    return df[[
-        "standalone", "source_code", "source_description", "source_class",
-        "source_class_description", "rtx_code", "rtx_description",
-        "product_group", "service_line", "jrp", "confidence", "notes",
-    ]]
 
 
 def _load_greg_mappings() -> pd.DataFrame:
@@ -139,11 +92,11 @@ def _load_cooper_mappings() -> pd.DataFrame:
 
 
 def load_mappings() -> pd.DataFrame:
-    """Unified labeled (standalone → RTX) corpus across all standalones.
+    """Unified labeled (standalone → RTX) corpus of VERIFIED standalones only.
 
-    Only VERIFIED standalones are used as exemplars — unverified mappings
-    could propagate errors. Assured is excluded while still under review;
-    re-add ``_load_assured_mappings()`` here once it is signed off.
+    Greg + Cooper are signed off. Assured was excluded while under review and
+    its workbook has been dropped from the project; add a new ``_load_*`` here
+    to bring another verified standalone into the exemplar corpus.
     """
     parts = [_load_greg_mappings(), _load_cooper_mappings()]
     cols = ["standalone", "source_code", "source_description",
@@ -158,7 +111,7 @@ def load_mappings() -> pd.DataFrame:
 
 
 def load_all() -> Dataset:
-    return Dataset(rtx=load_rtx(), mappings=load_mappings(), rnapp=load_rnapp())
+    return Dataset(rtx=load_rtx(), mappings=load_mappings())
 
 
 if __name__ == "__main__":
@@ -167,7 +120,6 @@ if __name__ == "__main__":
     print(f"Labeled mappings: {len(ds.mappings)}")
     print(f"  by standalone:")
     print(ds.mappings.groupby("standalone").size().to_string())
-    print(f"RNAPP catalog:    {len(ds.rnapp)}")
     print()
     print("RTX columns:", list(ds.rtx.columns))
     print("Mapping columns:", list(ds.mappings.columns))
