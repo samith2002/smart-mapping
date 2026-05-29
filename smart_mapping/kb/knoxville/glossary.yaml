@@ -1,0 +1,13 @@
+# Knoxville (KNXPP) glossary additions (layered on the universal glossary).
+# Light, tenant-specific brand/program vocabulary — mainly so the program
+# abbreviations expand to the words the rules and the catalog use.
+
+abbreviations:
+  og: "onguard"
+  prm: "premium"
+  prmium: "premium"
+  ppp: "premium protection plan"
+  upp: "ultimate protection plan"
+  pf365: "pest 365"
+  pest365: "pest 365"
+  sn: "sentricon"

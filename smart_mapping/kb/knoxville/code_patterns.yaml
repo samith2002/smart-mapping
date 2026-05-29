@@ -1,0 +1,82 @@
+# Knoxville (KNXPP) source-code patterns — generalizable, reuse-first.
+#
+# IMPORTANT: Knoxville's dev codes are NOT yet approved. We encode only the
+# conventions that (a) generalize across many variants and (b) are corroborated
+# beyond a single row — not a per-row lookup of the dev sheet.
+#
+# Reuse, don't duplicate:
+#   * frequency / contract / renewal J-R cues -> universal/{frequency,disambiguation}.yaml
+#   * Sentricon worded codes                   -> universal/aliases.yaml
+#   * The OnGuard termite + exclusion conventions below are the SAME ones the
+#     O'Connor tenant already established (OnGuard runs the Trelona bait line);
+#     Knoxville shares the brand, so the convention carries over — and it is
+#     corroborated by both tenants' dev sheets, not one unverified row.
+#   * mosquito / tick / bed-bug sub-codes are inconsistent in the dev sheet and
+#     are left to retrieval + the LLM (+ human review), not pinned.
+
+patterns:
+
+  # ---------------------------------------------------------------------
+  # OnGuard — the Trelona termite-bait product line. Termite tiers collapse
+  # to one recurring code (same as O'Connor); the PEST/MOSQ "premium" tiers
+  # are a bundle that collapses to PREMIUM PEST (see next rule).
+  # ---------------------------------------------------------------------
+  - name: onguard_termite
+    description: >
+      OnGuard termite service tiers (Basic/Advanced/Premium, incl. pay-plan
+      "-TC") -> Trelona bait RT sub termite. Recurring program.
+    matches:
+      desc_contains_all: ["onguard", "termite"]
+      and_exclude_if_desc_contains: ["renewal"]
+    pin_rtx_code: "TERM-2-6-207"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+  - name: onguard_renewal
+    description: "OnGuard termite renewal -> legacy termite warranty renewal."
+    matches:
+      desc_contains_all: ["onguard", "renewal"]
+    pin_rtx_code: "TERM-2-3-1"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Premium program bundle — Premium OnGuard / Premium Protection Plan tiers
+  # (pest or mosquito, incl. pay-plan) collapse to PREMIUM PEST, regardless of
+  # the pest named. Termite premium tiers are handled by onguard_termite above
+  # (excluded here). Mirrors schendel's premium_pest bundle.
+  # ---------------------------------------------------------------------
+  - name: premium_program_bundle
+    description: "Premium OnGuard / Premium Protection Plan (pest/mosquito) -> PREMIUM PEST."
+    matches:
+      desc_contains: "premium"
+      and_exclude_if_desc_contains: ["termite", "renewal"]
+    pin_rtx_code: "PREMIUM PEST"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Pest365 — Knoxville's year-round recurring program has its own worded
+  # code (PF365). The frequency words in the descriptions ("monthly",
+  # "quarterly") otherwise pull it to a generic PC code. Initial setup
+  # (365-INI) is a separate initial service, so exclude it.
+  # ---------------------------------------------------------------------
+  - name: pest365_program
+    description: "Pest365 recurring program -> PF365 (program identity, not a generic frequency code)."
+    matches:
+      source_code_regex: "365"
+      and_exclude_if_desc_contains: ["ini", "initial"]
+    pin_rtx_code: "PF365"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Moisture / crawlspace family (boost only) — same structural family seen
+  # in Capelouto: crawlspace moisture, encapsulation, vapor barriers route to
+  # Home & Bldg Solutions, not General Pest.
+  # ---------------------------------------------------------------------
+  - name: moisture_control_family
+    description: "Crawlspace / moisture / encapsulation / vapor work -> Home & Bldg Solutions."
+    matches:
+      desc_contains_any: ["crawl space", "crawlspace", "moisture", "encapsulation", "vapor barrier", "substructure"]
+    boost_pg_priority: ["Home & Bldg Solutions"]
+    prefer_rtx_with_keyword: ["moisture", "crawl space", "encapsulation", "vapor"]

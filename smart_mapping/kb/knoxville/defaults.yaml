@@ -1,0 +1,33 @@
+# Knoxville default / non-service handling.
+#
+# Accounting and estimate rows that don't correspond to a delivered service.
+# We pin only the unambiguous finance bucket; estimates are FLAGGED (no pin)
+# because the dev sheet routes them inconsistently (generic pest/termite
+# estimates -> ESTIMATE, but bed-bug / TAP estimates map to their service).
+
+defaults:
+
+  - name: finance_charge
+    description: "Finance charges -> FC (Accounting Adjustments)."
+    matches_any:
+      - source_code_prefix: "FINANCE"
+      - desc_contains_any: ["finance charge", "late fee"]
+    pin_rtx_code: "FC"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+
+  - name: estimate_review
+    description: >
+      Estimate rows (P-EST, T-EST, FLEA-TICK EST, etc.) are usually a non-
+      billable ESTIMATE accounting item — but bed-bug and TAP estimates map to
+      their own service. Flag for review; do not auto-pin a code.
+    matches:
+      desc_contains: "estimate"
+      and_exclude_if_desc_contains: ["bed bug", "tap"]
+
+  - name: national_or_service_charge
+    description: >
+      "National Accounts" / standalone service-charge rows are accounting
+      placeholders, not a service event. Flag for review.
+    matches_any:
+      - desc_contains_any: ["national account"]
