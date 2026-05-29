@@ -92,6 +92,7 @@ def map_row(
     retriever: Retriever | None = None,
     k_rtx: int = 8,
     k_exemplars: int = 6,
+    use_exemplars: bool = True,
 ) -> MappingResult:
     r = retriever or get_retriever()
     kb = get_kb().for_standalone(standalone)
@@ -117,7 +118,10 @@ def map_row(
 
     # Step 3 — retrieve (with KB boosts applied)
     cands = r.rtx_top_k(norm, cat.category, k=k_rtx, kb=kb, rule_hits=rule_hits)
-    exs = r.exemplars_top_k(norm, k=k_exemplars, kb=kb)
+    # Exemplars can be turned off — e.g. to fairly test Greg/Cooper, whose own
+    # approved mappings ARE the exemplar corpus (otherwise they'd retrieve their
+    # own answers).
+    exs = r.exemplars_top_k(norm, k=k_exemplars, kb=kb) if use_exemplars else []
 
     # Step 4 — LLM rerank (with KB rules injected into prompt)
     rr = rerank(norm, cat.category, cands, exs, rule_hits=rule_hits)

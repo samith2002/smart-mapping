@@ -100,7 +100,8 @@ def cmd_batch(args):
                    or row.get("Class") or None)
             try:
                 m = map_row(standalone=standalone, source_code=code,
-                            source_description=desc, source_class=cls, retriever=r)
+                            source_description=desc, source_class=cls, retriever=r,
+                            use_exemplars=not args.no_exemplars)
                 out_row = m.to_row()
                 w.writerow(out_row)
                 fout.flush()
@@ -162,6 +163,9 @@ def main():
     b = sub.add_parser("batch", help="Map a CSV of rows")
     b.add_argument("input")
     b.add_argument("--out", default=None)
+    b.add_argument("--no-exemplars", action="store_true",
+                   help="Disable exemplar retrieval (fair test for tenants whose "
+                        "own mappings are the exemplar corpus, e.g. Greg/Cooper)")
     b.add_argument("--standalone", default=None,
                    help="Default standalone if not in CSV")
     b.set_defaults(func=cmd_batch)
