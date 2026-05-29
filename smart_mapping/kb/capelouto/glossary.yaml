@@ -1,0 +1,25 @@
+# Capelouto-specific glossary additions (layered on top of the universal glossary).
+# Capelouto (CAPPP) descriptions are mostly full English, so this is light — it
+# mainly normalizes brand/abbreviation tokens toward the words RTX uses, which
+# helps hybrid retrieval surface the right catalog codes.
+
+abbreviations:
+  # Brands / systems -> the vocabulary RTX catalog descriptions use
+  boracare: "borate"
+  bora-care: "borate"
+  trelona: "trelona bait"
+  termidor: "liquid termite"
+  atmox: "moisture control"
+  drydf: "drywood defend"
+  sentricon: "sentricon"
+  encap: "crawl space encapsulation"
+  vapo: "vapor barrier"
+
+  # Capelouto source-code shorthand that can leak into descriptions
+  gpc: "general pest control"
+  scfu: "service call follow up"
+  fup: "follow up"
+  precon: "preconstruction"
+  postcon: "post construction"
+  wdo: "wood destroying organism"
+  reservice: "reservice"

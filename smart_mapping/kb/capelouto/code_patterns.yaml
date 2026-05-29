@@ -1,0 +1,66 @@
+# Capelouto (CAPPP) source-code patterns — generalizable conventions only.
+#
+# IMPORTANT: Capelouto's dev codes are NOT yet approved. We therefore do NOT
+# hard-pin specific RTX codes derived from the dev sheet — that would memorize
+# unverified labels and can override an answer that is itself correct (e.g.
+# "Initial Snake" -> WILDLIFE-INITIAL and SNAKE-REPELLENT-CORRECTIVE are both
+# valid). Instead this layer uses only SOFT BOOSTS that steer retrieval toward
+# the right family / modality, and lets retrieval + the LLM pick the sub-code.
+#
+# We also do NOT duplicate what other layers already provide:
+#   * frequency (monthly / EOM / quarterly / weekly)  -> universal/frequency.yaml
+#   * contract / special / renewal / warranty J-R cues -> universal/disambiguation.yaml
+#   * Sentricon worded codes (SENT INSTALL/RENEWAL/ADDITIONAL == TERM-2-6-9x)
+#                                                      -> universal/aliases.yaml
+#   * mosquito, bed bug, snake, gutters, fire ant, …    -> retrieval + LLM
+#
+# What remains here are the few Capelouto-distinctive, factual patterns the
+# generic layers miss: the construction-stage split, two brand vocabularies
+# (ATMOX moisture, Termidor), and the tick family. All advisory.
+
+patterns:
+
+  # 1. CONSTRUCTION STAGE — Capelouto is termite-construction-heavy. Pre- vs
+  #    post-construction is a real distinction that decides which Construction
+  #    soil/borate code applies, across the BOOST*, SEN*, borate families.
+  #    Boost the Construction family by stage; retrieval picks the exact code.
+  - name: termite_preconstruction
+    description: "Preconstruction soil/borate/termite work files under the Construction product group."
+    matches:
+      desc_contains_any: ["preconstruction", "pre construction", "pre-con", "precon", "pretreat", "pre treat"]
+    boost_pg_priority: ["Construction", "Subterranean"]
+    prefer_rtx_with_keyword: ["preconstruction", "pre construction"]
+  - name: termite_postconstruction
+    description: "Post-construction soil treatments file under the Construction product group."
+    matches:
+      desc_contains_any: ["post construction", "post-con", "postcon"]
+    boost_pg_priority: ["Construction", "Subterranean"]
+    prefer_rtx_with_keyword: ["post construction"]
+
+  # 2. MOISTURE / CRAWLSPACE family — "ATMOX" is a moisture-control/ventilation
+  #    brand the catalog does not name, and Capelouto's crawlspace/vapor/vent/
+  #    encapsulation work files under Home & Bldg Solutions, not General Pest.
+  - name: moisture_control_family
+    description: "Crawlspace / moisture / ventilation work (ATMOX, vapor barrier, vent, encapsulation) -> Home & Bldg Solutions."
+    matches:
+      desc_contains_any: ["atmox", "vapor barrier", "crawl space", "crawlspace", "encapsulation", "moisture", "substructure"]
+    boost_pg_priority: ["Home & Bldg Solutions"]
+    prefer_rtx_with_keyword: ["moisture", "crawl space", "vapor", "encapsulation"]
+
+  # 3. TICK family — ticks are grouped with mosquitoes in RTX (Mosquito & Tick),
+  #    even when the source wording says "Lawn Service". Steer off Lawn.
+  - name: tick_is_mosquito_tick
+    description: "Tick services file under Mosquito & Tick, not Lawn Care."
+    matches:
+      desc_contains: "tick"
+    boost_pg_priority: ["Mosquito&Tick"]
+    prefer_rtx_with_keyword: ["tick"]
+
+  # 4. BRAND recognition — "Termidor" is a liquid termiticide the engine does
+  #    not know by name; nudge toward liquid curative subterranean codes.
+  - name: termidor_liquid_curative
+    description: "Termidor is a liquid curative termite product; boost liquid/curative subterranean codes."
+    matches:
+      desc_contains: "termidor"
+    boost_pg_priority: ["Subterranean"]
+    prefer_rtx_with_keyword: ["liquid", "curative"]

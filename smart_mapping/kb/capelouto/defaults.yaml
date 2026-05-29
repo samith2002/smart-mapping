@@ -1,0 +1,35 @@
+# Capelouto default / non-service handling.
+#
+# These rows are operational or non-billable (technician/supervisor assists,
+# "do not schedule", completion-of-service, incomplete-service markers). The
+# Capelouto dev codes leave them UNMAPPED, so we deliberately DO NOT pin an RTX code
+# here — pinning an unverified code would propagate error. Instead these rules
+# fire as a trace + LLM hint so such rows are recognized as non-service and
+# land in a low-confidence default bucket (escalate=True) for analyst review.
+
+defaults:
+
+  - name: operational_non_service
+    description: >
+      Operational / non-billable rows that do not correspond to a real RTX
+      service: technician or supervisor assists, "do not schedule", multi-
+      service leads. No RTX equivalent — flag for review, do not auto-map.
+    matches_any:
+      - source_code_regex: "^(SA|TA|DNS)$"
+      - desc_contains_any: ["supervisor assist", "technician assist", "do not schedule", "multi service lead"]
+
+  - name: completion_of_service
+    description: >
+      "Completion of Service" / transfer-of-service rows are accounting
+      closeouts, not a new service event. Flag for review.
+    matches_any:
+      - desc_contains_any: ["completion of service", "transfer of service"]
+
+  - name: incomplete_service
+    description: >
+      "Incomplete Service" markers (e.g. GPC INC, GPCMOSQINC, EXCSLN INC) note
+      a service that was started but not finished — they inherit the parent
+      service's code rather than a dedicated one. Surface the parent family but
+      flag for review; do not auto-pin.
+    matches:
+      desc_contains: "incomplete"
