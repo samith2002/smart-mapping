@@ -1,0 +1,41 @@
+# O'Connor-specific patterns. Mined from the dev-mapped sheet; only the
+# clear, repeatable conventions and unambiguous corrections are encoded here.
+# Defensible judgment calls (One Time -> Initial vs Corrective, NSF accounting
+# class, reservice J/R) are deliberately left to the LLM.
+
+patterns:
+
+  # ---------------------------------------------------------------------
+  # OnGuard — O'Connor's termite-bait product line (Trelona).
+  # ---------------------------------------------------------------------
+  - name: onguard_renewal
+    description: >
+      "OnGuard Renewal" is a termite renewal, not a general-pest service.
+      Fixes a cold-run error where it landed in General Pest.
+    matches:
+      desc_contains_all: ["onguard", "renewal"]
+    pin_rtx_code: "TERM-2-3-1"
+    pin_pg: "Eastern Sub"
+    pin_jrp: R
+
+  - name: onguard_termite
+    description: >
+      OnGuard termite service tiers (Basic/Advanced/Premium, incl. pay-plan,
+      "-TC", "Onguard Subs") -> Trelona bait RT sub termite.
+    matches:
+      desc_contains: "onguard"
+      exclude_if_desc_contains: ["renewal"]
+    pin_rtx_code: "TERM-2-6-207"
+    pin_pg: "Eastern Sub"
+    pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Exclusion Renewal = WILDLIFE exclusion warranty, not Sentricon.
+  # Fixes a cold-run error (we read "exclusion" as a termite/Sentricon code).
+  # ---------------------------------------------------------------------
+  - name: exclusion_renewal_is_wildlife
+    matches:
+      desc_contains_all: ["exclusion", "renewal"]
+    pin_rtx_code: "PEST-1-4-99"
+    pin_pg: "Wildlife"
+    pin_jrp: R

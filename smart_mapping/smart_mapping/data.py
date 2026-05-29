@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pandas as pd
 
-DATA_DIR = Path(__file__).resolve().parents[2]
+# Reference data lives under <repo root>/input/ so the project is
+# self-contained and runnable on a fresh clone.
+DATA_DIR = Path(__file__).resolve().parents[2] / "input"
 
 RTX_FILE = DATA_DIR / "RTX_TERM_Reference_sheet.xlsx"
 ASSURED_FILE = DATA_DIR / "AssuredServiceCode_RNAPPSC_MAPPED 1.xlsx"

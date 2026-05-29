@@ -95,30 +95,47 @@ A rule can: suggest an RTX code (`pin_rtx_code`), boost a code prefix or keyword
 
 ## Repository structure
 
+The repo is **self-contained** — clone it, add a Gemini key, and it runs.
+
 ```
-smart_mapping/
-├── cli.py                     # entry point: map / demo / batch
-├── requirements.txt
-├── .env.example
-├── kb/                        # the knowledge base (YAML)
-│   ├── universal/
-│   ├── holders/
-│   └── schendel/
-└── smart_mapping/             # the package
-    ├── data.py                # load RTX catalog + labeled mappings
-    ├── glossary.py            # legacy structural patterns (prefix/suffix tags)
-    ├── kb.py                  # KB loader + rule matcher (KnowledgeBase, StandaloneKB)
-    ├── normalize.py           # Step 1
-    ├── category.py            # Step 2
-    ├── retrieve.py            # Step 4 — hybrid TF-IDF ∪ embeddings retriever
-    ├── embeddings.py          # Gemini embeddings + FAISS index (cached)
-    ├── rerank.py              # Step 5 — Gemini re-rank
-    ├── jrp.py                 # Step 6
-    ├── confidence.py          # Step 7
-    └── pipeline.py            # Step 8 — wires all steps, emits MappingResult
+smart mapping/                        (repo root)
+├── README.md
+├── input/                            # everything needed to RUN (tracked)
+│   ├── RTX_TERM_Reference_sheet.xlsx      # the RTX catalog (source of truth)
+│   ├── prod_mappings.xlsx                 # Greg + Cooper exemplars
+│   ├── AssuredServiceCode_RNAPPSC_MAPPED 1.xlsx  # RNAPP secondary catalog
+│   ├── HoldersDevCodes.xlsx               # standalone source files to map
+│   ├── schendel_devcodes.xlsx
+│   └── oconnor_unmapped.xlsx
+├── accuracy/                         # per-standalone accuracy reports (xlsx, tracked)
+│   ├── Holders_KB_vs_Human.xlsx
+│   ├── Schendel_KB_vs_Human.xlsx
+│   └── Oconnor_vs_Dev.xlsx
+├── observations/                     # findings & business follow-up questions (tracked)
+│   └── Oconnor_business_review.xlsx
+└── smart_mapping/                    # the project
+    ├── cli.py                        # entry point: map / demo / batch
+    ├── requirements.txt
+    ├── .env.example
+    ├── kb/                           # the knowledge base (YAML)
+    │   ├── universal/                #   aliases · disambiguation · how_to · frequency
+    │   ├── holders/  schendel/  oconnor/   #   per-tenant rules
+    ├── outputs/                      # generated mappings (xlsx, tracked)
+    └── smart_mapping/                # the package
+        ├── data.py                   # loads input/ catalog + exemplars
+        ├── glossary.py               # structural prefix/suffix tags
+        ├── kb.py                     # KB loader + rule matcher
+        ├── normalize.py              # Step 1
+        ├── category.py               # Step 2
+        ├── retrieve.py               # Step 4 — hybrid TF-IDF ∪ embeddings
+        ├── embeddings.py             # Gemini embeddings + FAISS index (cached)
+        ├── rerank.py                 # Step 5 — Gemini re-rank
+        ├── jrp.py                    # Step 6
+        ├── confidence.py             # Step 7
+        └── pipeline.py               # Step 8 — wires steps, emits MappingResult
 ```
 
-> Excel data files, generated CSV/PPTX outputs, the `.env`, and `.embcache/` are git-ignored.
+> `input/`, `accuracy/`, `observations/`, and `smart_mapping/outputs/` are tracked so a teammate can run and reproduce on a fresh clone. The `.env` (secret), `.embcache/`, and the generated `.pptx` are git-ignored.
 
 ---
 
@@ -135,8 +152,7 @@ cp .env.example .env
 #   GEMINI_EMBED_MODEL=models/gemini-embedding-001
 ```
 
-The pipeline reads the RTX catalog and labeled mapping workbooks from the **parent directory** (not committed — supply them locally):
-`RTX_TERM_Reference_sheet.xlsx`, `prod_mappings.xlsx`, `AssuredServiceCode_RNAPPSC_MAPPED 1.xlsx`.
+All reference data already lives in `input/` — no extra files to supply.
 
 ---
 
@@ -156,30 +172,36 @@ python cli.py map --standalone schendel \
 python cli.py demo
 ```
 
-**Batch-map a CSV** (columns: `standalone, source_code, source_description, source_class`):
+**Batch-map a standalone** — accepts an `.xlsx` (e.g. an `input/` source file with
+`service_code, description, active` columns) or a `.csv`:
 
 ```bash
-python cli.py batch path/to/input.csv --out mapped.csv
+python cli.py batch ../input/oconnor_unmapped.xlsx --standalone oconnor
 ```
 
-Output columns include: `rtx_code, rtx_description, category, product_group, service_line, jrp, confidence, pattern, escalate, rationale, rules_fired, drift_alternative`.
-
-A live progress log is written alongside the output (`*.progress.log`); rows are written incrementally.
+The final result is written to `smart_mapping/outputs/<name>.xlsx` (a CSV is used
+during the run for the live `*.progress.log`, then converted). Output columns:
+`rtx_code, rtx_description, category, product_group, service_line, jrp, confidence,
+pattern, escalate, rationale, rules_fired, drift_alternative`.
 
 ---
 
 ## Results
 
-Measured against analyst-mapped ground truth:
+Measured against analyst / dev-mapped ground truth (full reports in `accuracy/`):
 
 | Standalone | Labeled rows | Exact match | Right family (Category/PG) |
 |-----------|-------------:|------------:|---------------------------:|
 | Holders | 54 | 50% | 72% |
 | Schendel | 197 | 57% | 84% |
+| O'Connor | 72 | 65% | 88% |
 
-**Schendel accuracy growth by layer:** `~24% (no KB) → 43% (+KB rules) → 57% (+fixes & hybrid retrieval)`.
+**Schendel growth by layer:** `~24% (no KB) → 43% (+KB rules) → 57% (+fixes & hybrid)`.
+**O'Connor growth:** `39% (cold, no tenant KB) → 65% (+universal frequency rules + O'Connor KB)`.
 
-"Right family" is consistently high — the engine reliably knows *what kind* of service a code is; the remaining gap is fine-grained sub-code choice and arbitrary business mappings.
+The compounding shows: O'Connor started at **39% cold** — far above Holders' cold baseline (~24%) — because universal rules and hybrid retrieval carried forward from earlier standalones.
+
+"Right family" is consistently high (72–88%) — the engine reliably knows *what kind* of service a code is; the remaining gap is fine-grained sub-code choice and arbitrary business mappings (surfaced in `observations/` for the business to adjudicate).
 
 ### Where the misses come from
 

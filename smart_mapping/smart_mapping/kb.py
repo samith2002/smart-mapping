@@ -106,6 +106,13 @@ class _Matcher:
             return any(str(v).lower() in desc for v in val)
         if key == "desc_contains_all":
             return all(str(v).lower() in desc for v in val)
+        if key == "exclude_if_desc_contains":
+            # Guard: the rule must NOT fire if the description contains any of
+            # these (e.g. a generic frequency rule shouldn't hijack "Mosquito
+            # Monthly"). Returns True only when none are present.
+            return not any(str(v).lower() in desc for v in val)
+        if key == "exclude_if_source_code_prefix":
+            return not any(code.upper().startswith(str(v).upper()) for v in val)
 
         # Unknown predicate — fail closed so a typo can't silently over-match.
         return False

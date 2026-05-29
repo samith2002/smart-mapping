@@ -57,9 +57,13 @@ def cmd_batch(args):
     progress_path = out_path.with_suffix(".progress.log")
 
     r = get_retriever()
-    with in_path.open() as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
+    # Accept either an .xlsx (e.g. an input/ source file) or a .csv.
+    if in_path.suffix.lower() in (".xlsx", ".xls"):
+        import pandas as pd
+        rows = pd.read_excel(in_path, dtype=str).fillna("").to_dict("records")
+    else:
+        with in_path.open() as f:
+            rows = list(csv.DictReader(f))
 
     fieldnames = [
         "standalone", "source_code", "source_description",
@@ -87,8 +91,10 @@ def cmd_batch(args):
         fout.flush()
         for i, row in enumerate(rows, 1):
             standalone = row.get("standalone") or args.standalone or "unknown"
-            code = row.get("source_code") or row.get("code") or row.get("Service Code") or ""
-            desc = row.get("source_description") or row.get("description") or row.get("Description") or ""
+            code = (row.get("source_code") or row.get("service_code")
+                    or row.get("code") or row.get("Service Code") or "")
+            desc = (row.get("source_description") or row.get("description")
+                    or row.get("Description") or "")
             cls = row.get("source_class") or row.get("class") or None
             try:
                 m = map_row(standalone=standalone, source_code=code,

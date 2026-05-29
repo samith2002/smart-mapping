@@ -1,0 +1,128 @@
+# Universal frequency rules.
+#
+# Pattern observed across MULTIPLE standalones (Schendel TQA*, O'Connor
+# Agriculture/Commercial/Pest/Night) — a GENERAL pest-control program priced
+# by visit frequency maps to a "PC <freq>" code.
+#
+# Guarded with exclude_if_desc_contains so it does NOT hijack pest-specific
+# programs (a "Mosquito Monthly" or "Bed Bug Monthly" keeps its own family).
+
+# Pest types / modalities that have their own families — frequency rules skip these.
+_pest_specific: &pest_specific
+  - bed bug
+  - bedbug
+  - mosquito
+  - tick
+  - termite
+  - drywood
+  - sentricon
+  - trelona
+  - bird
+  - bat
+  - wildlife
+  - lawn
+  - turf
+  - weed
+  - fertiliz
+  - fumigation
+  - bee
+
+rules:
+  - name: freq_every_other_month
+    matches:
+      desc_contains: "every other month"
+      exclude_if_desc_contains: *pest_specific
+    pin_rtx_code: "PC EOM"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: freq_twice_monthly
+    description: "Twice-monthly / semi-monthly general pest -> PC 2X MONT."
+    matches:
+      desc_contains_any: ["twice monthly", "semi monthly", "semi-monthly", "2x month"]
+      exclude_if_desc_contains: *pest_specific
+    pin_rtx_code: "PC 2X MONT"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: freq_monthly
+    matches:
+      desc_contains: "monthly"
+      # exclude the twice/semi/every-other variants AND pest-specific families
+      exclude_if_desc_contains:
+        - twice monthly
+        - semi monthly
+        - semi-monthly
+        - every other month
+        - bed bug
+        - bedbug
+        - mosquito
+        - tick
+        - termite
+        - drywood
+        - sentricon
+        - trelona
+        - bird
+        - bat
+        - wildlife
+        - lawn
+        - turf
+        - weed
+        - fertiliz
+        - fumigation
+        - bee
+    pin_rtx_code: "PC MONTHLY"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: freq_weekly
+    matches:
+      desc_contains: "weekly"
+      exclude_if_desc_contains:
+        - twice weekly
+        - bi-weekly
+        - biweekly
+        - bed bug
+        - bedbug
+        - mosquito
+        - tick
+        - termite
+        - drywood
+        - sentricon
+        - trelona
+        - bird
+        - bat
+        - wildlife
+        - lawn
+        - turf
+        - weed
+        - fertiliz
+        - fumigation
+        - bee
+    pin_rtx_code: "PC WEEKLY"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: freq_quarterly
+    matches:
+      desc_contains: "quarterly"
+      exclude_if_desc_contains: *pest_specific
+    pin_rtx_code: "PC QUARTER"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: freq_semi_annual
+    matches:
+      desc_contains_any: ["semi annual", "semi-annual"]
+      exclude_if_desc_contains: *pest_specific
+    pin_rtx_code: "PC 2X YEAR"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: freq_tri_annual
+    matches:
+      desc_contains_any: ["tri annual", "tri-annual"]
+      exclude_if_desc_contains: *pest_specific
+    pin_rtx_code: "PC 3X YEAR"
+    pin_pg: "General Pest"
+    pin_jrp: R
