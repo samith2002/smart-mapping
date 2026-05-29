@@ -92,10 +92,12 @@ def cmd_batch(args):
         for i, row in enumerate(rows, 1):
             standalone = row.get("standalone") or args.standalone or "unknown"
             code = (row.get("source_code") or row.get("service_code")
-                    or row.get("code") or row.get("Service Code") or "")
+                    or row.get("code") or row.get("Service Code")
+                    or row.get("Service") or "")
             desc = (row.get("source_description") or row.get("description")
                     or row.get("Description") or "")
-            cls = row.get("source_class") or row.get("class") or None
+            cls = (row.get("source_class") or row.get("class")
+                   or row.get("Class") or None)
             try:
                 m = map_row(standalone=standalone, source_code=code,
                             source_description=desc, source_class=cls, retriever=r)

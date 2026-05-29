@@ -1,0 +1,24 @@
+# InspectAll accounting / non-service conventions.
+
+defaults:
+  - name: bad_debt
+    matches:
+      desc_contains: "bad debt"
+    pin_rtx_code: "COLLECTION-SENT"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+
+  - name: debt_recovery
+    matches:
+      desc_contains: "debt recovery"
+    pin_rtx_code: "COLLECTION-PAID"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+
+  - name: credit_adjustment
+    description: "Annual payment / credit adjustment -> ADJUSTMENT code."
+    matches:
+      desc_contains: "credit adjustment"
+    pin_rtx_code: "ADJUSTMENT"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J

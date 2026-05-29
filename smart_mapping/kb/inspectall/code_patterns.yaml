@@ -1,0 +1,67 @@
+# InspectAll-specific patterns.
+#
+# KEY TENANT CONVENTION: InspectAll runs mosquito / flea / tick / fire-ant as
+# part of its GENERAL-PEST program — not as separate pest families. This is a
+# tenant-level OVERRIDE of the universal "mosquito is its own family" assumption
+# (the universal frequency rules exclude these terms; here we re-add them).
+
+patterns:
+
+  # --- Mosquito as general-pest frequency -------------------------------
+  - name: mosquito_monthly_general_pest
+    description: InspectAll mosquito monthly -> general-pest PC MONTHLY (not Mosquito PG).
+    matches:
+      desc_contains_all: ["mosquito", "monthly"]
+      exclude_if_desc_contains: ["twice", "semi", "special"]
+    pin_rtx_code: "PC MONTHLY"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: mosquito_quarterly_general_pest
+    matches:
+      desc_contains_all: ["mosquito", "quarterly"]
+    pin_rtx_code: "PC QUARTER"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  - name: mosquito_initial_general_pest
+    description: Mosquito one-time / initial / start -> PEST INITIAL SERVICE.
+    matches:
+      desc_contains: "mosquito"
+      desc_contains_any: ["one-time", "one time", "initial"]
+    pin_rtx_code: "PEST-1-1-1"
+    pin_pg: "General Pest"
+    pin_jrp: J
+
+  - name: mosquito_followup_return
+    description: Mosquito follow-up / return -> general-pest follow-up corrective.
+    matches:
+      desc_contains: "mosquito"
+      desc_contains_any: ["follow up", "return"]
+    pin_rtx_code: "PEST-1-98-93"
+    pin_pg: "General Pest"
+    pin_jrp: J
+
+  # --- Flea & Tick -> general pest --------------------------------------
+  - name: flea_tick_general_pest
+    matches:
+      desc_contains_any: ["flea", "tick"]
+    pin_rtx_code: "PEST-1-5-22"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  # --- Fire ant -> general pest (not Specialty Pest) --------------------
+  - name: fire_ant_onetime
+    matches:
+      desc_contains: "fire ant"
+      desc_contains_any: ["one-time", "one time"]
+    pin_rtx_code: "PEST-1-5-1"
+    pin_pg: "General Pest"
+    pin_jrp: J
+
+  - name: fire_ant_return
+    matches:
+      desc_contains_all: ["fire ant", "return"]
+    pin_rtx_code: "PEST-1-98-93"
+    pin_pg: "General Pest"
+    pin_jrp: J
