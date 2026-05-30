@@ -17,8 +17,7 @@
 !smart_mapping/outputs/
 !smart_mapping/outputs/*.xlsx
 
-# Generated presentation + Office temp/lock files
-*.pptx
+# Office temp/lock files
 ~$*
 
 # Generated mapping artifacts
