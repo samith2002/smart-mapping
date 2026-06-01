@@ -13,6 +13,7 @@ Layout under ``kb/``:
 from __future__ import annotations
 
 import re
+import os
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -20,7 +21,16 @@ from typing import Any
 
 import yaml
 
-KB_DIR = Path(__file__).resolve().parents[1] / "kb"
+# Default = the repo's kb/ dir. In the cloud, point KB_DIR at a synced copy of
+# the bucket's kb/ so rules can be updated without rebuilding the image.
+_DEFAULT_KB_DIR = Path(__file__).resolve().parents[1] / "kb"
+
+
+def _kb_dir() -> Path:
+    return Path(os.environ.get("KB_DIR", _DEFAULT_KB_DIR))
+
+
+KB_DIR = _kb_dir()  # kept for back-compat; get_kb() re-reads the env at call time
 
 
 # ---------------------------------------------------------------------------
@@ -284,9 +294,9 @@ class StandaloneKB:
 
 
 class KnowledgeBase:
-    def __init__(self, kb_dir: Path = KB_DIR):
-        self.kb_dir = kb_dir
-        self._universal = _load_dir(kb_dir / "universal")
+    def __init__(self, kb_dir: Path | None = None):
+        self.kb_dir = kb_dir or _kb_dir()
+        self._universal = _load_dir(self.kb_dir / "universal")
         self._aliases = self._build_aliases()
         self._tenant_cache: dict[str, dict[str, dict]] = {}
 

@@ -20,6 +20,28 @@ def _split_gs(uri: str) -> tuple[str, str]:
     return bucket, blob
 
 
+def sync_kb_from_gcs(local_dir: str = "/tmp/kb", prefix: str = "kb/") -> str | None:
+    """Download the data bucket's kb/ tree to local_dir so rules can change
+    without rebuilding the image. Returns local_dir, or None if nothing synced.
+    """
+    import os
+
+    from google.cloud import storage
+
+    cfg = get_config()
+    client = storage.Client(project=cfg.project)
+    blobs = list(client.list_blobs(cfg.data_bucket, prefix=prefix))
+    if not blobs:
+        return None
+    for b in blobs:
+        if b.name.endswith("/"):
+            continue
+        dest = os.path.join(local_dir, b.name[len(prefix):])
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        b.download_to_filename(dest)
+    return local_dir
+
+
 def read_input(path: str) -> list[dict]:
     """Read an input file (xlsx/csv) from local disk or a gs:// URI -> list of dict rows."""
     if path.startswith("gs://"):
