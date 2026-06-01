@@ -95,63 +95,66 @@ A rule can: suggest an RTX code (`pin_rtx_code`), boost a code prefix or keyword
 
 ## Repository structure
 
-The repo is **self-contained** — clone it, add a Gemini key, and it runs.
+The repo is **self-contained** — clone it, point at a GCP project, and it runs.
 
 ```
 smart mapping/                        (repo root)
 ├── README.md
-├── input/                            # everything needed to RUN (tracked)
+├── Dockerfile                        # containerize for Cloud Run
+├── cloudbuild.yaml                   # build image -> Artifact Registry
+├── input/                            # reference data (tracked; also lives in the data bucket)
 │   ├── RTX_TERM_Reference_sheet.xlsx      # the RTX catalog (source of truth)
 │   ├── prod_mappings.xlsx                 # Greg + Cooper exemplars (verified)
-│   ├── HoldersDevCodes.xlsx               # standalone source files to map
-│   ├── schendel_devcodes.xlsx
-│   └── oconnor_unmapped.xlsx
+│   └── <standalone>_unmapped.xlsx         # standalone source files to map
 ├── accuracy/                         # per-standalone accuracy reports (xlsx, tracked)
-│   ├── Holders_KB_vs_Human.xlsx
-│   ├── Schendel_KB_vs_Human.xlsx
-│   └── Oconnor_vs_Dev.xlsx
-├── observations/                     # findings & business follow-up questions (tracked)
-│   └── Oconnor_business_review.xlsx
+├── observations/                     # findings & analyst-review workbooks (tracked)
 └── smart_mapping/                    # the project
-    ├── cli.py                        # entry point: map / demo / batch
+    ├── cli.py                        # entry point: map / demo / batch [--cloud]
     ├── requirements.txt
-    ├── .env.example
-    ├── kb/                           # the knowledge base (YAML)
+    ├── kb/                           # the knowledge base (YAML; also in the data bucket)
     │   ├── universal/                #   aliases · disambiguation · how_to · frequency
-    │   ├── holders/  schendel/  oconnor/   #   per-tenant rules
+    │   └── <tenant>/                 #   per-tenant rules (greg, holders, schendel, …)
     ├── outputs/                      # generated mappings (xlsx, tracked)
     └── smart_mapping/                # the package
-        ├── data.py                   # loads input/ catalog + exemplars
+        ├── data.py                   # loads catalog + exemplars (env-overridable dir)
         ├── glossary.py               # structural prefix/suffix tags
-        ├── kb.py                     # KB loader + rule matcher
+        ├── kb.py                     # KB loader + rule matcher (env-overridable dir)
         ├── normalize.py              # Step 1
         ├── category.py               # Step 2
         ├── retrieve.py               # Step 4 — hybrid TF-IDF ∪ embeddings
-        ├── embeddings.py             # Gemini embeddings + FAISS index (cached)
-        ├── rerank.py                 # Step 5 — Gemini re-rank
+        ├── rerank.py                 # Step 5 — Gemini re-rank (Vertex AI)
         ├── jrp.py                    # Step 6
         ├── confidence.py             # Step 7
-        └── pipeline.py               # Step 8 — wires steps, emits MappingResult
+        ├── pipeline.py               # Step 8 — wires steps, emits MappingResult
+        └── gcp/                      # GCP adapters
+            ├── config.py             #   central env-driven settings
+            ├── vertex_embeddings.py  #   Vertex AI embeddings
+            ├── bq_vectors.py         #   BigQuery vector store (VECTOR_SEARCH)
+            ├── build_vectors.py      #   one-time: embed catalog -> code_vectors
+            └── storage_io.py         #   GCS read/write + BigQuery audit + KB/input sync
 ```
 
-> `input/`, `accuracy/`, `observations/`, and `smart_mapping/outputs/` are tracked so a teammate can run and reproduce on a fresh clone. The `.env` (secret), `.embcache/`, and the generated `.pptx` are git-ignored.
+> `input/`, `accuracy/`, `observations/`, `smart_mapping/outputs/`, and the `kb/`
+> are tracked so a teammate can run and reproduce on a fresh clone. `.env` and
+> the generated `.pptx` are git-ignored. See **Deployment on GCP** below for the
+> cloud architecture.
 
 ---
 
-## Setup
+## Setup (local)
 
 ```bash
 cd smart_mapping
 pip install -r requirements.txt
 
-cp .env.example .env
-# edit .env and add your key:
-#   GEMINI_API_KEY=...
-#   GEMINI_MODEL=gemini-2.5-flash
-#   GEMINI_EMBED_MODEL=models/gemini-embedding-001
+# Auth: the AI (Vertex) and data (BigQuery/GCS) use Google IAM — no API key.
+gcloud auth application-default login
+export GCP_PROJECT=smart-mapping-engine
 ```
 
-All reference data already lives in `input/` — no extra files to supply.
+All reference data already lives in `input/` — no extra files to supply. The
+pipeline calls **Vertex AI** (embeddings + Gemini) and **BigQuery** (vector
+search) using your Application Default Credentials.
 
 ---
 
@@ -208,6 +211,107 @@ The compounding shows: O'Connor started at **39% cold** — far above Holders' c
 |--------------|------:|---------|-----|
 | Re-rank miss | ~42% | Right code was on the table; LLM mis-picked | Better prompt / surgical pins |
 | Recall miss | ~45% | Right code never retrieved | Hybrid retrieval + KB pins |
+
+---
+
+## Deployment on GCP
+
+The pipeline runs entirely on Google Cloud — no external API keys, no FAISS.
+The LLM and embeddings are **Vertex AI**; the vector store and audit trail are
+**BigQuery**; compute is a serverless **Cloud Run Job**.
+
+### Architecture
+
+```mermaid
+flowchart TB
+    A["Analyst uploads<br/>standalone .xlsx"] -->|1. upload| IN["Cloud Storage<br/>gs://…-input"]
+    IN -->|2. run job| JOB
+
+    subgraph GCP["GCP Project: smart-mapping-engine"]
+      direction TB
+      JOB["Cloud Run Job<br/>smart-mapping-job<br/>(runs as least-priv SA)"]
+      DATA["Cloud Storage<br/>gs://…-data<br/>kb/ + input/ (catalog, exemplars)"]
+      VERTEX["Vertex AI<br/>embeddings + Gemini 2.5 Flash"]
+      BQ["BigQuery<br/>code_vectors (VECTOR_SEARCH)<br/>mappings (audit)"]
+      OUT["Cloud Storage<br/>gs://…-output<br/>mapped .xlsx"]
+
+      JOB -->|3. sync KB + reference data| DATA
+      JOB -->|4. embed query + rerank| VERTEX
+      JOB -->|5. vector search| BQ
+      JOB -->|6. write xlsx| OUT
+      JOB -->|6. append audit rows| BQ
+    end
+
+    subgraph BUILD["Build / Deploy lane"]
+      direction LR
+      GH["GitHub repo"] --> CB["Cloud Build"] --> AR["Artifact Registry<br/>pipeline:v#"]
+      AR -.->|image| JOB
+    end
+```
+
+### Services
+
+| Layer | GCP service | Role |
+|------|------------|------|
+| Compute | **Cloud Run Job** `smart-mapping-job` | runs the 8-step pipeline (serverless, scales to zero) |
+| AI | **Vertex AI** | `text-embedding-005` (Step 4) + `gemini-2.5-flash` (Step 5) — IAM auth, no key |
+| Vector store + audit | **BigQuery** `smart_mapping` | `code_vectors` (VECTOR_SEARCH) · `mappings` (every result + rationale) |
+| Knowledge + data | **Cloud Storage** `…-data` | `kb/` rules + `input/` (catalog + exemplars) — updatable without a rebuild |
+| Files | **Cloud Storage** `…-input` / `…-output` | uploaded source files / mapped xlsx |
+| Image | **Artifact Registry** + **Cloud Build** | build & store the container |
+| Identity | **IAM** | one least-privilege runtime service account |
+
+### Two cadences — what needs a rebuild
+
+| Action | Rebuild? | How |
+|--------|:--------:|-----|
+| Map a standalone | No | `gcloud run jobs execute smart-mapping-job …` |
+| Edit/add a **KB rule** | No | `gsutil -m rsync -r -d smart_mapping/kb gs://smart-mapping-engine-data/kb` |
+| Update **exemplars** / catalog | No | upload xlsx to `gs://…-data/input/` (catalog also needs the `build_vectors` job) |
+| Change pipeline **Python code** | **Yes** | `gcloud builds submit --config cloudbuild.yaml --substitutions=_TAG=vN .` then `gcloud run jobs update …` |
+
+> **Knowledge lives in the bucket; code lives in the image.** Git is the source
+> of truth for both — publish a change by `rsync`-ing to the data bucket.
+
+### Run a standalone (cloud)
+
+```bash
+# 1. upload the source file
+gsutil cp newco_unmapped.xlsx gs://smart-mapping-engine-input/
+
+# 2. execute the job (reads input + KB + catalog/exemplars from GCS,
+#    writes the mapped xlsx to GCS and audit rows to BigQuery)
+gcloud run jobs execute smart-mapping-job --region us-central1 \
+  --args="batch,gs://smart-mapping-engine-input/newco_unmapped.xlsx,--standalone,newco,--cloud,--run-id,run1"
+
+# 3. results
+gsutil ls gs://smart-mapping-engine-output/        # mapped xlsx
+bq query --use_legacy_sql=false \
+  'SELECT * FROM smart_mapping.mappings WHERE run_id="run1"'   # audit trail
+```
+
+### One-time / refresh: load the vector store
+
+After first deploy, or whenever the RTX catalog changes, embed it into BigQuery:
+
+```bash
+python -m smart_mapping.gcp.build_vectors        # embeds ~885 codes → code_vectors
+```
+
+### Build & deploy the image
+
+```bash
+gcloud builds submit --config cloudbuild.yaml --substitutions=_TAG=v1 .
+gcloud run jobs update smart-mapping-job --region us-central1 \
+  --image us-central1-docker.pkg.dev/smart-mapping-engine/smart-mapping/pipeline:v1
+```
+
+### IAM (runtime service account — least privilege)
+
+`smart-mapping-runtime@smart-mapping-engine.iam.gserviceaccount.com`:
+`aiplatform.user` (Vertex) · `bigquery.dataEditor` + `bigquery.jobUser` (vectors/audit) ·
+`storage.objectViewer` on data/input · `storage.objectAdmin` on output ·
+`logging.logWriter` + `monitoring.metricWriter`.
 
 ---
 
