@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 
-# Reference data lives under <repo root>/input/ so the project is
-# self-contained and runnable on a fresh clone.
-DATA_DIR = Path(__file__).resolve().parents[2] / "input"
+# Reference data lives under <repo root>/input/ on a local checkout. In a
+# container (or any custom layout) set SMART_MAPPING_DATA_DIR to point at it.
+DATA_DIR = Path(
+    os.environ.get("SMART_MAPPING_DATA_DIR", Path(__file__).resolve().parents[2] / "input")
+)
 
 RTX_FILE = DATA_DIR / "RTX_TERM_Reference_sheet.xlsx"
 PROD_FILE = DATA_DIR / "prod_mappings.xlsx"

@@ -1,0 +1,17 @@
+.git
+.gitignore
+**/__pycache__
+**/*.pyc
+**/.DS_Store
+smart_mapping/outputs
+smart_mapping/.embcache
+smart_mapping/.env
+smart_mapping/make_ppt.py
+smart_mapping/*.csv
+smart_mapping/*.log
+smart_mapping/*.progress.log
+smart_mapping/compare_*.py
+smart_mapping/build_comparison.py
+accuracy
+observations
+*.pptx
