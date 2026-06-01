@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
+import time
 from pathlib import Path
 
 from smart_mapping.pipeline import format_result, map_row
@@ -52,17 +53,22 @@ def cmd_demo(args):
 
 
 def cmd_batch(args):
-    in_path = Path(args.input)
-    out_path = Path(args.out) if args.out else in_path.with_suffix(".mapped.csv")
+    is_gcs_in = str(args.input).startswith("gs://")
+    stem = Path(args.input.rstrip("/")).stem
+    out_path = Path(args.out) if args.out else Path(f"{stem}.mapped.csv")
     progress_path = out_path.with_suffix(".progress.log")
+    run_id = args.run_id or f"{args.standalone or stem}-{int(time.time())}"
 
     r = get_retriever()
-    # Accept either an .xlsx (e.g. an input/ source file) or a .csv.
-    if in_path.suffix.lower() in (".xlsx", ".xls"):
+    # Read input from a local path OR a gs:// URI (xlsx/csv both supported).
+    if is_gcs_in or args.cloud:
+        from smart_mapping.gcp.storage_io import read_input
+        rows = read_input(args.input)
+    elif Path(args.input).suffix.lower() in (".xlsx", ".xls"):
         import pandas as pd
-        rows = pd.read_excel(in_path, dtype=str).fillna("").to_dict("records")
+        rows = pd.read_excel(args.input, dtype=str).fillna("").to_dict("records")
     else:
-        with in_path.open() as f:
+        with open(args.input) as f:
             rows = list(csv.DictReader(f))
 
     fieldnames = [
@@ -82,8 +88,9 @@ def cmd_batch(args):
     # Truncate progress file at start
     progress_path.write_text("")
 
-    log(f"BATCH START | input={in_path.name} | rows={len(rows)} | out={out_path.name}")
+    log(f"BATCH START | input={args.input} | rows={len(rows)} | run_id={run_id}")
 
+    results: list[dict] = []   # collected for GCS xlsx + BigQuery audit
     n_ok = n_err = n_escalate = 0
     with out_path.open("w", newline="") as fout:
         w = csv.DictWriter(fout, fieldnames=fieldnames, extrasaction="ignore")
@@ -103,7 +110,7 @@ def cmd_batch(args):
                             source_description=desc, source_class=cls, retriever=r,
                             use_exemplars=not args.no_exemplars)
                 out_row = m.to_row()
-                w.writerow(out_row)
+                w.writerow(out_row); results.append(out_row)
                 fout.flush()
                 n_ok += 1
                 if m.escalate:
@@ -138,6 +145,16 @@ def cmd_batch(args):
     except Exception as exc:
         log(f"NOTE: could not convert to xlsx ({exc}); CSV kept at {out_path}")
 
+    # Cloud outputs: mapped xlsx -> GCS output bucket, rows -> BigQuery audit table.
+    if args.cloud and results:
+        import pandas as pd
+        from smart_mapping.gcp.storage_io import append_mappings, write_output
+        gcs_uri = write_output(pd.DataFrame(results), f"{stem}.mapped.xlsx", to_gcs=True)
+        log(f"GCS OUTPUT | {gcs_uri}")
+        n_bq = append_mappings(results, run_id)
+        log(f"BIGQUERY | appended {n_bq} rows to mappings (run_id={run_id})")
+        final_path = gcs_uri
+
     print(f"\nWrote {n_ok + n_err} rows to {final_path}")
     print(f"  auto-mapped: {n_ok - n_escalate}")
     print(f"  needs review (escalate=True): {n_escalate}")
@@ -168,6 +185,11 @@ def main():
                         "own mappings are the exemplar corpus, e.g. Greg/Cooper)")
     b.add_argument("--standalone", default=None,
                    help="Default standalone if not in CSV")
+    b.add_argument("--cloud", action="store_true",
+                   help="Read/write via GCS and append results to BigQuery "
+                        "(input may be a gs:// URI)")
+    b.add_argument("--run-id", default=None,
+                   help="Identifier stamped on every BigQuery row for this run")
     b.set_defaults(func=cmd_batch)
 
     args = p.parse_args()

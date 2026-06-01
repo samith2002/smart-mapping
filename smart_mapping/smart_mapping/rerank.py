@@ -207,25 +207,26 @@ def rerank(
     *,
     model_name: str | None = None,
 ) -> RerankResult:
-    import google.generativeai as genai
+    # Vertex AI Gemini — auth is IAM (ADC / runtime service account), no API key.
+    import vertexai
+    from vertexai.generative_models import GenerationConfig, GenerativeModel
 
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY not set. Add it to .env.")
+    from .gcp.config import get_config
 
-    genai.configure(api_key=api_key)
-    model_name = model_name or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-    model = genai.GenerativeModel(
-        model_name=model_name,
+    cfg = get_config()
+    vertexai.init(project=cfg.project, location=cfg.region)
+    model = GenerativeModel(
+        model_name or cfg.gemini_model,
         system_instruction=SYSTEM_INSTRUCTIONS,
-        generation_config={
-            "temperature": 0.1,
-            "response_mime_type": "application/json",
-        },
     )
 
     prompt = build_prompt(norm, category, rtx_candidates, exemplars, rule_hits)
-    resp = model.generate_content(prompt)
+    resp = model.generate_content(
+        prompt,
+        generation_config=GenerationConfig(
+            temperature=0.1, response_mime_type="application/json"
+        ),
+    )
     raw = resp.text or ""
     data = _parse_json(raw)
 

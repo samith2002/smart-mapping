@@ -99,45 +99,36 @@ class Retriever:
         self.ex_vec = TfidfVectorizer(ngram_range=(1, 2), min_df=1)
         self.ex_matrix = self.ex_vec.fit_transform(self.ex_docs)
 
-        # --- Embedding backend (hybrid retrieval). Optional + lazy: if the
-        # index can't be loaded (no key / offline), we silently fall back to
-        # TF-IDF-only so the pipeline still runs. -----------------------------
-        self.rtx_emb_matrix = None   # (N_rtx, dim), aligned to self.ds.rtx order
-        self._embed_query_fn = None
-        self._query_emb_cache: dict[str, np.ndarray] = {}
-        if enable_embeddings:
-            self._init_embeddings()
-
-    def _init_embeddings(self) -> None:
-        try:
-            from .embeddings import embed_query, load_rtx_vectors
-            vectors, codes = load_rtx_vectors(self.ds)
-            code_to_vec = {c: vectors[i] for i, c in enumerate(codes)}
-            dim = vectors.shape[1]
-            aligned = np.vstack([
-                code_to_vec.get(str(c).strip(), np.zeros(dim, dtype="float32"))
-                for c in self.ds.rtx["rtx_code"]
-            ]).astype("float32")
-            self.rtx_emb_matrix = aligned
-            self._embed_query_fn = embed_query
-        except Exception:
-            # Graceful degradation — TF-IDF only.
-            self.rtx_emb_matrix = None
-            self._embed_query_fn = None
+        # --- Embedding backend = GCP (Vertex AI embeddings + BigQuery
+        # VECTOR_SEARCH). Optional + lazy: if GCP is unreachable we fall back to
+        # TF-IDF-only so the pipeline still runs locally. --------------------
+        self._emb_enabled = bool(enable_embeddings)
+        self._query_emb_cache: dict[str, dict] = {}
 
     @property
     def embeddings_enabled(self) -> bool:
-        return self.rtx_emb_matrix is not None and self._embed_query_fn is not None
+        return self._emb_enabled
 
-    def _rtx_emb_sims(self, query: str) -> np.ndarray | None:
-        """Cosine similarity of the query against every RTX doc vector."""
-        if not self.embeddings_enabled:
-            return None
-        qe = self._query_emb_cache.get(query)
-        if qe is None:
-            qe = self._embed_query_fn(query)
-            self._query_emb_cache[query] = qe
-        return self.rtx_emb_matrix @ qe  # both normalized -> cosine
+    def _emb_topk(self, query: str, k: int) -> dict[str, float]:
+        """Top-k semantically-nearest RTX codes from BigQuery → {code: match}.
+
+        Run globally (no category filter) so strong cross-category semantic
+        matches still surface — that is the recall win embeddings add.
+        Returns {} on any failure (graceful TF-IDF-only fallback).
+        """
+        if not self._emb_enabled:
+            return {}
+        if query in self._query_emb_cache:
+            return self._query_emb_cache[query]
+        try:
+            from .gcp.bq_vectors import vector_search
+            from .gcp.vertex_embeddings import embed_query
+            hits = vector_search(embed_query(query), category=None, k=k)
+            result = {h.rtx_code.strip(): h.match for h in hits}
+        except Exception:
+            result = {}
+        self._query_emb_cache[query] = result
+        return result
 
     @staticmethod
     def _norm(x: np.ndarray) -> np.ndarray:
@@ -168,13 +159,14 @@ class Retriever:
         query = _expand(norm.normalized_text + " " + (norm.source_code or ""), kb)
         qv = self.rtx_vec.transform([query])
         tfidf_sims = cosine_similarity(qv, self.rtx_matrix)[0]
-        emb_sims = self._rtx_emb_sims(query)  # may be None
+        emb_hits = self._emb_topk(query, k_emb)  # {rtx_code: match}; {} if disabled
 
         rtx = self.ds.rtx
         codes = rtx["rtx_code"].astype(str).str.strip().values
         descs = rtx["rtx_description"].fillna("").astype(str).str.lower().values
         pgs = rtx["product_group"].fillna("").astype(str).values
         cats = rtx["category"].fillna("").astype(str).str.lower().values
+        code_to_idx = {c: i for i, c in enumerate(codes)}
 
         # Additive component shared by both rankings: KB boosts + category bonus.
         boost_amt, boost_labels = self._boost_array(rule_hits, codes, descs, pgs)
@@ -183,34 +175,39 @@ class Retriever:
                                              self.CATEGORY_BONUS, 0.0)
 
         tfidf_score = self._norm(tfidf_sims) + boost_amt
-        emb_score = (self._norm(emb_sims) + boost_amt) if emb_sims is not None else None
+        # Per-row embedding score (only the BigQuery top-k_emb have a value).
+        emb_score = np.zeros(len(codes), dtype="float64")
+        for c, match in emb_hits.items():
+            i = code_to_idx.get(c)
+            if i is not None:
+                emb_score[i] = match
+        emb_score = emb_score + boost_amt
 
-        # Union: top-k by TF-IDF, then add top-k_emb by embeddings.
+        # Union: top-k by TF-IDF, then add the embedding hits (never drop a
+        # TF-IDF hit to make room — we only ADD).
         chosen: list[int] = []
         seen: set[int] = set()
         for i in np.argsort(-tfidf_score)[:k]:
             i = int(i)
             if i not in seen:
                 seen.add(i); chosen.append(i)
-        if emb_score is not None:
-            for i in np.argsort(-emb_score)[:k_emb]:
-                i = int(i)
-                if i not in seen:
-                    seen.add(i); chosen.append(i)
+        for c in emb_hits:
+            i = code_to_idx.get(c)
+            if i is not None and i not in seen:
+                seen.add(i); chosen.append(i)
 
-        # Force-add KB-pinned codes that escaped both top-k lists.
+        # Force-add KB-pinned codes that escaped both lists.
         pinned = {h.suggested_rtx_code.strip()
                   for h in (rule_hits or []) if h.suggested_rtx_code}
         for pc in pinned:
-            for i in np.where(codes == pc)[0]:
-                i = int(i)
-                if i not in seen:
-                    seen.add(i); chosen.append(i)
+            i = code_to_idx.get(pc)
+            if i is not None and i not in seen:
+                seen.add(i); chosen.append(i)
 
         out: list[RtxCandidate] = []
         for i in chosen:
             ts = float(tfidf_score[i])
-            es = float(emb_score[i]) if emb_score is not None else ts
+            es = float(emb_score[i])
             r = rtx.iloc[i]
             out.append(RtxCandidate(
                 rtx_code=str(r["rtx_code"]),
