@@ -20,26 +20,35 @@ def _split_gs(uri: str) -> tuple[str, str]:
     return bucket, blob
 
 
-def sync_kb_from_gcs(local_dir: str = "/tmp/kb", prefix: str = "kb/") -> str | None:
-    """Download the data bucket's kb/ tree to local_dir so rules can change
-    without rebuilding the image. Returns local_dir, or None if nothing synced.
-    """
+def _sync_prefix(prefix: str, local_dir: str) -> str | None:
+    """Download every object under the data bucket's `prefix` to local_dir
+    (mirroring sub-paths). Returns local_dir, or None if nothing matched."""
     import os
 
     from google.cloud import storage
 
     cfg = get_config()
     client = storage.Client(project=cfg.project)
-    blobs = list(client.list_blobs(cfg.data_bucket, prefix=prefix))
+    blobs = [b for b in client.list_blobs(cfg.data_bucket, prefix=prefix)
+             if not b.name.endswith("/")]
     if not blobs:
         return None
     for b in blobs:
-        if b.name.endswith("/"):
-            continue
         dest = os.path.join(local_dir, b.name[len(prefix):])
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         b.download_to_filename(dest)
     return local_dir
+
+
+def sync_kb_from_gcs(local_dir: str = "/tmp/kb", prefix: str = "kb/") -> str | None:
+    """Sync the bucket's kb/ tree so rules update without rebuilding the image."""
+    return _sync_prefix(prefix, local_dir)
+
+
+def sync_input_from_gcs(local_dir: str = "/tmp/input", prefix: str = "input/") -> str | None:
+    """Sync the bucket's input/ reference data (catalog + exemplars) so they
+    update without rebuilding the image."""
+    return _sync_prefix(prefix, local_dir)
 
 
 def read_input(path: str) -> list[dict]:

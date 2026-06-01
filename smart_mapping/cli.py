@@ -59,14 +59,18 @@ def cmd_batch(args):
     progress_path = out_path.with_suffix(".progress.log")
     run_id = args.run_id or f"{args.standalone or stem}-{int(time.time())}"
 
-    # In cloud mode, pull the live KB from the data bucket so rule edits take
-    # effect without rebuilding the image. Must happen before the KB is loaded.
+    # In cloud mode, pull the live KB + reference data (catalog + exemplars)
+    # from the data bucket so they update without rebuilding the image. Must
+    # happen before the KB / dataset are loaded.
     if args.cloud:
         import os
-        from smart_mapping.gcp.storage_io import sync_kb_from_gcs
-        synced = sync_kb_from_gcs()
-        if synced:
-            os.environ["KB_DIR"] = synced
+        from smart_mapping.gcp.storage_io import sync_input_from_gcs, sync_kb_from_gcs
+        kb_dir = sync_kb_from_gcs()
+        if kb_dir:
+            os.environ["KB_DIR"] = kb_dir
+        in_dir = sync_input_from_gcs()
+        if in_dir:
+            os.environ["SMART_MAPPING_DATA_DIR"] = in_dir
 
     r = get_retriever()
     # Read input from a local path OR a gs:// URI (xlsx/csv both supported).

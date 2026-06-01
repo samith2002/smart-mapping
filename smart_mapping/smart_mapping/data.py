@@ -10,12 +10,20 @@ import pandas as pd
 
 # Reference data lives under <repo root>/input/ on a local checkout. In a
 # container (or any custom layout) set SMART_MAPPING_DATA_DIR to point at it.
-DATA_DIR = Path(
-    os.environ.get("SMART_MAPPING_DATA_DIR", Path(__file__).resolve().parents[2] / "input")
-)
+# Resolved at CALL time (not import) so a runtime env change is honored.
+_DEFAULT_DATA_DIR = Path(__file__).resolve().parents[2] / "input"
 
-RTX_FILE = DATA_DIR / "RTX_TERM_Reference_sheet.xlsx"
-PROD_FILE = DATA_DIR / "prod_mappings.xlsx"
+
+def _data_dir() -> Path:
+    return Path(os.environ.get("SMART_MAPPING_DATA_DIR", _DEFAULT_DATA_DIR))
+
+
+def _rtx_file() -> Path:
+    return _data_dir() / "RTX_TERM_Reference_sheet.xlsx"
+
+
+def _prod_file() -> Path:
+    return _data_dir() / "prod_mappings.xlsx"
 
 
 @dataclass
@@ -29,7 +37,7 @@ def load_rtx() -> pd.DataFrame:
 
     Header row is row 2 in the source workbook; row 1 has section labels.
     """
-    df = pd.read_excel(RTX_FILE, sheet_name="RTX_Reference_Sheet", header=1)
+    df = pd.read_excel(_rtx_file(), sheet_name="RTX_Reference_Sheet", header=1)
     df = df.rename(columns={
         "Service_Code": "rtx_code",
         "Service_Code_Description - Updated 1/2/25 from latest list": "rtx_description",
@@ -52,7 +60,7 @@ def load_rtx() -> pd.DataFrame:
 
 
 def _load_greg_mappings() -> pd.DataFrame:
-    df = pd.read_excel(PROD_FILE, sheet_name="greg_prod_mappings")
+    df = pd.read_excel(_prod_file(), sheet_name="greg_prod_mappings")
     df = df.rename(columns={
         "Service Code": "source_code",
         "Description": "source_description",
@@ -73,7 +81,7 @@ def _load_greg_mappings() -> pd.DataFrame:
 
 
 def _load_cooper_mappings() -> pd.DataFrame:
-    df = pd.read_excel(PROD_FILE, sheet_name="coop_prod_mappings")
+    df = pd.read_excel(_prod_file(), sheet_name="coop_prod_mappings")
     df = df.rename(columns={
         "Service Code": "source_code",
         "Description": "source_description",
