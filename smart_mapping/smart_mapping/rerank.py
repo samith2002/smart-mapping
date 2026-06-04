@@ -16,15 +16,21 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
+from google.api_core.exceptions import ResourceExhausted, ServiceUnavailable
 
 from .kb import RuleHit
 from .normalize import NormalizedInput
 from .retrieve import Exemplar, RtxCandidate
 
 load_dotenv()
+
+# Retry policy for transient Vertex AI errors (429 quota / 503).
+_MAX_RETRIES = 5
+_BACKOFF_BASE = 2.0   # seconds: 2, 4, 8, 16 between attempts
 
 
 PATTERN_TAGS = (
@@ -221,13 +227,19 @@ def rerank(
     )
 
     prompt = build_prompt(norm, category, rtx_candidates, exemplars, rule_hits)
-    resp = model.generate_content(
-        prompt,
-        generation_config=GenerationConfig(
-            temperature=0.1, response_mime_type="application/json"
-        ),
-    )
-    raw = resp.text or ""
+    gen_config = GenerationConfig(temperature=0.1, response_mime_type="application/json")
+    # Retry transient Vertex errors (429 rate-limit / quota, 503) with
+    # exponential backoff so a momentary spike doesn't fail the whole batch.
+    resp = None
+    for attempt in range(_MAX_RETRIES):
+        try:
+            resp = model.generate_content(prompt, generation_config=gen_config)
+            break
+        except (ResourceExhausted, ServiceUnavailable):
+            if attempt == _MAX_RETRIES - 1:
+                raise
+            time.sleep(_BACKOFF_BASE * (2 ** attempt))
+    raw = (resp.text if resp else "") or ""
     data = _parse_json(raw)
 
     return RerankResult(
