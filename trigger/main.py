@@ -75,3 +75,34 @@ def on_file(event):
     exec_name = op.metadata.name if op.metadata else "?"
     print(f"TRIGGERED {JOB} | file={gcs_uri} standalone={standalone} "
           f"run_id={run_id} execution={exec_name}")
+
+
+# --- rule-doc -> KB compiler trigger (analyst-inbox/rules/*.docx) -----------
+COMPILE_JOB = os.environ.get("COMPILE_JOB", "smart-mapping-compile-job")
+
+def _tenant_from_doc(name: str) -> str:
+    base = os.path.splitext(os.path.basename(name))[0].lower()
+    for t in ("rules", "rule", "_rules", "kb"):
+        base = base.replace(t, " ")
+    parts = re.sub(r"[^a-z0-9]+", " ", base).split()
+    return parts[0] if parts else "unknown"
+
+@functions_framework.cloud_event
+def on_rules_doc(event):
+    data = event.data or {}
+    bucket = data.get("bucket"); name = data.get("name", "")
+    low = name.lower()
+    if not low.startswith("rules/"):
+        print(f"SKIP (not rules/ prefix): {name}"); return
+    if not low.endswith((".docx", ".md", ".txt")):
+        print(f"SKIP (not a doc): {name}"); return
+    tenant = _tenant_from_doc(name)
+    gcs_uri = f"gs://{bucket}/{name}"
+    job_path = f"projects/{PROJECT}/locations/{REGION}/jobs/{COMPILE_JOB}"
+    overrides = run_v2.RunJobRequest.Overrides(
+        container_overrides=[run_v2.RunJobRequest.Overrides.ContainerOverride(
+            args=[gcs_uri, tenant, "--cloud"]   # staged to gs://…-data/kb_staging/<tenant>/
+        )]
+    )
+    op = _run.run_job(request=run_v2.RunJobRequest(name=job_path, overrides=overrides))
+    print(f"COMPILE {tenant} | doc={gcs_uri} execution={op.metadata.name if op.metadata else '?'}")

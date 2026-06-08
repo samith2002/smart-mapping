@@ -22,8 +22,19 @@ import yaml
 
 # ---- doc reading (lightweight; no python-docx dependency) ------------------
 
+def _download_if_gcs(path: str) -> str:
+    if not path.startswith("gs://"):
+        return path
+    from google.cloud import storage
+    b, _, k = path[5:].partition("/")
+    tmp = "/tmp/" + os.path.basename(k)
+    storage.Client().bucket(b).blob(k).download_to_filename(tmp)
+    return tmp
+
+
 def read_doc(path: str) -> list[str]:
     """Return the doc's paragraphs as plain-text lines (.docx or .md/.txt)."""
+    path = _download_if_gcs(path)
     if path.lower().endswith((".md", ".txt")):
         return [l.rstrip() for l in Path(path).read_text().splitlines()]
     xml = zipfile.ZipFile(path).read("word/document.xml").decode("utf-8", "ignore")
@@ -219,6 +230,7 @@ def main():
     args = sys.argv[1:]
     apply = "--apply" in args
     use_llm = "--no-llm" not in args
+    cloud = "--cloud" in args
     args = [a for a in args if not a.startswith("--")]
     if len(args) < 2:
         print("usage: python -m smart_mapping.gcp.compile_rules <doc> <tenant> [--apply] [--no-llm]")
@@ -255,17 +267,31 @@ def main():
             r["_issues"] = issues; flagged += 1
 
     # emit
-    out_dir = (Path("smart_mapping/kb") / tenant) if apply else (Path("staging_kb") / tenant)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    files = {}
     if glossary:
-        (out_dir / "glossary.yaml").write_text(yaml.safe_dump({"abbreviations": glossary}, sort_keys=False))
+        files["glossary.yaml"] = yaml.safe_dump({"abbreviations": glossary}, sort_keys=False, allow_unicode=True)
     if patterns:
-        (out_dir / "code_patterns.yaml").write_text(yaml.safe_dump({"patterns": patterns}, sort_keys=False, allow_unicode=True))
+        files["code_patterns.yaml"] = yaml.safe_dump({"patterns": patterns}, sort_keys=False, allow_unicode=True)
     if defaults:
-        (out_dir / "defaults.yaml").write_text(yaml.safe_dump({"defaults": defaults}, sort_keys=False, allow_unicode=True))
+        files["defaults.yaml"] = yaml.safe_dump({"defaults": defaults}, sort_keys=False, allow_unicode=True)
+
+    if cloud:
+        from google.cloud import storage
+        bucket = os.environ.get("DATA_BUCKET") or f"{os.environ.get('GCP_PROJECT','')}-data"
+        sub = "kb" if apply else "kb_staging"      # staging by default; --apply -> live KB
+        cl = storage.Client()
+        for fn, content in files.items():
+            cl.bucket(bucket).blob(f"{sub}/{tenant}/{fn}").upload_from_string(content)
+        dest = f"gs://{bucket}/{sub}/{tenant}/"
+    else:
+        out_dir = (Path("smart_mapping/kb") / tenant) if apply else (Path("staging_kb") / tenant)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for fn, content in files.items():
+            (out_dir / fn).write_text(content)
+        dest = str(out_dir) + "/"
 
     print(f"tenant={tenant}  glossary={len(glossary)}  patterns={len(patterns)}  defaults={len(defaults)}  flagged={flagged}")
-    print(f"written to {out_dir}/  ({'APPLIED to live KB' if apply else 'STAGED — review then re-run with --apply'})")
+    print(f"written to {dest}  ({'APPLIED to live KB' if apply else 'STAGED — review then re-run with --apply'})")
     print("Next: review the YAML + _issues, back-test, then apply and `gsutil rsync` to the data bucket.")
 
 

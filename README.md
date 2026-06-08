@@ -379,6 +379,34 @@ to a `staging_kb/` dir for review, then `--apply` writes into `kb/<tenant>/`). N
 auto-updates the live KB — every draft is validated (predicate/PG/code checks) and flagged
 for human approval first.
 
+*Eventarc wiring* — the same `trigger/` source ships a second function, `on_rules_doc`
+(gated on the `rules/` prefix + `.docx`/`.md`/`.txt`), which executes a dedicated
+**`smart-mapping-compile-job`** with the doc URI + tenant (derived from the filename). The
+job runs the compiler with `--cloud`, so by default it stages YAML to
+`gs://…-data/kb_staging/<tenant>/` (never the live `kb/`) — promote after review:
+
+```bash
+# one-time: the compile job (same image; entrypoint = the compiler module)
+gcloud run jobs create smart-mapping-compile-job \
+  --image=us-central1-docker.pkg.dev/smart-mapping-engine/smart-mapping/job:latest \
+  --region=us-central1 --service-account="$SA" \
+  --command=python,-m,smart_mapping.gcp.compile_rules \
+  --set-env-vars="GCP_PROJECT=smart-mapping-engine,DATA_BUCKET=smart-mapping-engine-data"
+
+# the Eventarc trigger (same source dir, different entry-point + bucket)
+gcloud functions deploy smart-mapping-rules-trigger \
+  --gen2 --region=us-central1 --runtime=python312 \
+  --source=trigger --entry-point=on_rules_doc \
+  --trigger-event-filters="type=google.cloud.storage.object.v1.finalized" \
+  --trigger-event-filters="bucket=smart-mapping-engine-analyst-inbox" \
+  --trigger-location=us-central1 \
+  --service-account="$SA" --run-service-account="$SA" \
+  --set-env-vars="GCP_PROJECT=smart-mapping-engine,REGION=us-central1,COMPILE_JOB=smart-mapping-compile-job"
+```
+
+Promote a reviewed draft to live (analyst/lead step):
+`gsutil cp gs://…-data/kb_staging/<tenant>/*.yaml gs://…-data/kb/<tenant>/`.
+
 **`reviewed/` — approved mappings → BigQuery + exemplars.** An analyst-approved `.xlsx`
 lands here → an **ingest-review** job updates BigQuery `smart_mapping.mappings`
 (`approved_by` / `approved_at`) and promotes the confirmed rows to **exemplars** in
