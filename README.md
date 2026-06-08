@@ -91,6 +91,26 @@ kb/
 
 A rule can: suggest an RTX code (`pin_rtx_code`), boost a code prefix or keyword, prefer a product group, set J/R/P, or flag a **drift alternative** (a more specific code than the historical convention).
 
+### Analyst intake — plain-English rules (S / M / L)
+
+A new standalone's rules are collected from the analyst as a **plain-English document** (no RTX codes needed — the analyst describes *what kind of service* each code is; the engine resolves the exact code). Each intake doc has three parts:
+
+1. **Company profile** (one row): `Standalone · Input codes · Major line(s) of business · Majority Category · Majority Product Group(s) · Majority Service Line(s) · Company-specific abbreviations? · Tier · Notes`
+2. **Company-specific abbreviations** — only this company's shorthand (universal terms like `bb`/`pc`/`msq` are already known).
+3. **Mapping rules** — one plain-English line per rule, e.g. *"When the code is a Trelona bait that's curative, it's a recurring termite (Subterranean) service."* Use a **family hint** (Product Group + recurring/one-time) when the exact code isn't known; only name an RTX code for arbitrary business mappings.
+
+The doc is then compiled into the tenant's `kb/<tenant>/` YAML — abbreviations → `glossary.yaml`, rules → `code_patterns.yaml` / `defaults.yaml` — then validated and back-tested before going live.
+
+**Effort scales by tier** (most patterns collapse into a few families; rules are added iteratively from the review queue, not all up front):
+
+| Tier | Example | Input codes | Standalone-specific rules | Analyst effort |
+|------|---------|------------:|--------------------------:|----------------|
+| **Small (S)** | O'Connor | ~76 | ≤ ~10 | under 1 hr |
+| **Medium (M)** | Knoxville / Holders | ~90–160 | ~8–20 | 1–3 hrs |
+| **Large (L)** | Schendel | ~220 | ~20–47 | 4–6 hrs |
+
+Worked example docs (plain English, one per tier): `observations/Rules_{S,M,L}_*.docx`.
+
 ---
 
 ## Repository structure
@@ -102,6 +122,7 @@ smart mapping/                        (repo root)
 ├── README.md
 ├── Dockerfile                        # containerize for Cloud Run
 ├── cloudbuild.yaml                   # build image -> Artifact Registry
+├── trigger/                          # Eventarc -> Cloud Run Job auto-trigger (Cloud Function 2nd gen)
 ├── input/                            # reference data (tracked; also lives in the data bucket)
 │   ├── RTX_TERM_Reference_sheet.xlsx      # the RTX catalog (source of truth)
 │   ├── prod_mappings.xlsx                 # Greg + Cooper exemplars (verified)
@@ -289,6 +310,86 @@ gsutil ls gs://smart-mapping-engine-output/        # mapped xlsx
 bq query --use_legacy_sql=false \
   'SELECT * FROM smart_mapping.mappings WHERE run_id="run1"'   # audit trail
 ```
+
+### Auto-trigger on file upload (Eventarc + Cloud Function)
+
+Instead of running the job by hand, an **Eventarc** trigger runs it automatically
+when a file lands in the input bucket. The glue is a small **Cloud Function
+(2nd gen)** in `trigger/` (Eventarc can't execute a Cloud Run *Job* directly, so
+the function calls `run.jobs.run`). **Cloud Scheduler is not needed** — that is
+for time-based runs, not file-drop events.
+
+The job fires only when **all** gates pass:
+
+1. `AUTO_TRIGGER_ENABLED` is true — global kill-switch;
+2. the file ends in `.xlsx`;
+3. the name contains a trigger token (`NAME_TOKENS`, default `unmapped` / `new`);
+4. the object has metadata `autorun=true` — per-file opt-in (`REQUIRE_AUTORUN`).
+
+The standalone name is derived from the file name (`holders_unmapped.xlsx → holders`).
+
+**Deploy** (one command builds the function *and* creates the Eventarc trigger):
+
+```bash
+SA=smart-mapping-runtime@smart-mapping-engine.iam.gserviceaccount.com
+gcloud projects add-iam-policy-binding smart-mapping-engine --member="serviceAccount:$SA" --role="roles/run.developer"
+gcloud projects add-iam-policy-binding smart-mapping-engine --member="serviceAccount:$SA" --role="roles/eventarc.eventReceiver"
+GCS_SA="$(gcloud storage service-agent --project=smart-mapping-engine)"
+gcloud projects add-iam-policy-binding smart-mapping-engine --member="serviceAccount:$GCS_SA" --role="roles/pubsub.publisher"
+
+gcloud functions deploy smart-mapping-autotrigger \
+  --gen2 --region=us-central1 --runtime=python312 \
+  --source=trigger --entry-point=on_file \
+  --trigger-event-filters="type=google.cloud.storage.object.v1.finalized" \
+  --trigger-event-filters="bucket=smart-mapping-engine-input" \
+  --trigger-location=us-central1 \
+  --service-account="$SA" --run-service-account="$SA" \
+  --set-env-vars="GCP_PROJECT=smart-mapping-engine,REGION=us-central1,JOB_NAME=smart-mapping-job,AUTO_TRIGGER_ENABLED=true,NAME_TOKENS=unmapped,new,REQUIRE_AUTORUN=true"
+```
+
+**Use** — upload *with* the `autorun` flag to fire a run:
+
+```bash
+gsutil cp -h "x-goog-meta-autorun:true" holders_unmapped.xlsx gs://smart-mapping-engine-input/   # runs
+gsutil cp holders_unmapped.xlsx gs://smart-mapping-engine-input/                                  # staged only (no run)
+```
+
+**Control** (no code change): pause everything with
+`--update-env-vars=AUTO_TRIGGER_ENABLED=false`; switch to opt-out with
+`REQUIRE_AUTORUN=false`; change the match with `NAME_TOKENS=unmapped,new,reload`.
+
+> If the input bucket is **US multi-region**, use `--trigger-location=us`. The
+> function watches the *input* bucket while the job writes to *output*/BigQuery,
+> so it can't retrigger itself.
+
+### Analyst feedback loops (rules + reviewed mappings)
+
+Analysts write to a dedicated **`gs://…-analyst-inbox`** bucket (kept separate from the
+live-KB `data` bucket), with two prefixes — each picked up by its own Eventarc-triggered
+Cloud Run job:
+
+**`rules/` — standalone rule docs → KB.** A `.docx` of plain-English rules (see *Analyst
+intake* above) lands here → a **compile-rules** job parses it → candidate YAML → validate +
+back-test → on approval writes `code_patterns.yaml` / `defaults.yaml` / `glossary.yaml` to
+**`gs://…-data/kb/<tenant>/`**. The `.docx` is the *intake*; the **compiled YAML is the live
+artifact** the pipeline reads. The next `gcloud run jobs execute --standalone <tenant>`
+picks it up — no rebuild. The compiler is `smart_mapping/gcp/compile_rules.py` (hybrid:
+deterministic parse for structured lines + optional **Gemini** refine for fuzzy ones; writes
+to a `staging_kb/` dir for review, then `--apply` writes into `kb/<tenant>/`). Nothing
+auto-updates the live KB — every draft is validated (predicate/PG/code checks) and flagged
+for human approval first.
+
+**`reviewed/` — approved mappings → BigQuery + exemplars.** An analyst-approved `.xlsx`
+lands here → an **ingest-review** job updates BigQuery `smart_mapping.mappings`
+(`approved_by` / `approved_at`) and promotes the confirmed rows to **exemplars** in
+`gs://…-data/input/`, so retrieval learns them on the next run.
+
+Pattern (both): `Eventarc (prefix-scoped) → small Cloud Run job → writes to the data bucket
+(KB / exemplars) or BigQuery`. The main pipeline reads KB + exemplars from the data bucket
+every run, so updates apply with **no rebuild**.
+
+> Buckets: **input** (unmapped codes, auto-triggered) · **data** (live KB + reference) ·
+> **output** (mapped results) · **analyst-inbox** (`rules/` + `reviewed/`, analyst-writable).
 
 ### One-time / refresh: load the vector store
 
