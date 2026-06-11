@@ -106,3 +106,28 @@ def on_rules_doc(event):
     )
     op = _run.run_job(request=run_v2.RunJobRequest(name=job_path, overrides=overrides))
     print(f"COMPILE {tenant} | doc={gcs_uri} execution={op.metadata.name if op.metadata else '?'}")
+
+
+# --- RTX master change -> refresh code_vectors embeddings -------------------
+# When the RTX reference sheet is re-uploaded, re-embed the new/changed codes
+# and upsert them into BigQuery code_vectors. (Later, when the client provides
+# the catalog as a BigQuery table, this trigger is replaced by a scheduled /
+# table-event refresh — the refresh_vectors job itself stays the same.)
+VECTORS_JOB = os.environ.get("VECTORS_JOB", "smart-mapping-vectors-job")
+CATALOG_FILE = os.environ.get("CATALOG_FILE", "RTX_TERM_Reference_sheet.xlsx")
+
+@functions_framework.cloud_event
+def on_catalog_update(event):
+    data = event.data or {}
+    bucket = data.get("bucket"); name = data.get("name", "")
+    if not name.endswith(CATALOG_FILE):
+        print(f"SKIP (not the RTX master '{CATALOG_FILE}'): {name}"); return
+    job_path = f"projects/{PROJECT}/locations/{REGION}/jobs/{VECTORS_JOB}"
+    overrides = run_v2.RunJobRequest.Overrides(
+        container_overrides=[run_v2.RunJobRequest.Overrides.ContainerOverride(
+            args=["--cloud"]      # refresh_vectors syncs the latest sheet first
+        )]
+    )
+    op = _run.run_job(request=run_v2.RunJobRequest(name=job_path, overrides=overrides))
+    print(f"VECTORS REFRESH | catalog=gs://{bucket}/{name} "
+          f"execution={op.metadata.name if op.metadata else '?'}")

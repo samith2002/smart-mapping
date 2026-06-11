@@ -57,6 +57,53 @@ def load_code_vectors(rows: list[dict]) -> int:
     return client.get_table(cfg.vectors_fqn).num_rows
 
 
+def fetch_existing_descriptions() -> dict[str, str]:
+    """Map rtx_code -> rtx_description for everything currently in code_vectors,
+    so a refresh can tell which codes are new, changed, or removed."""
+    cfg = get_config()
+    sql = f"SELECT rtx_code, rtx_description FROM `{cfg.vectors_fqn}`"
+    return {r["rtx_code"]: (r["rtx_description"] or "") for r in _client().query(sql).result()}
+
+
+def upsert_code_vectors(rows: list[dict]) -> int:
+    """Insert-or-replace `rows` keyed on rtx_code (delete those codes, then
+    append). Used for incremental refreshes — unlike load_code_vectors, it does
+    NOT touch any other rows."""
+    if not rows:
+        return 0
+    from google.cloud import bigquery
+
+    cfg = get_config()
+    client = _client()
+    codes = [r["rtx_code"] for r in rows]
+    client.query(
+        f"DELETE FROM `{cfg.vectors_fqn}` WHERE rtx_code IN UNNEST(@codes)",
+        job_config=bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ArrayQueryParameter("codes", "STRING", codes)]),
+    ).result()
+    client.load_table_from_json(
+        rows, cfg.vectors_fqn,
+        job_config=bigquery.LoadJobConfig(
+            write_disposition=bigquery.WriteDisposition.WRITE_APPEND),
+    ).result()
+    return len(rows)
+
+
+def delete_codes(codes: list[str]) -> int:
+    """Remove embeddings for codes that no longer exist in the master."""
+    if not codes:
+        return 0
+    from google.cloud import bigquery
+
+    cfg = get_config()
+    _client().query(
+        f"DELETE FROM `{cfg.vectors_fqn}` WHERE rtx_code IN UNNEST(@codes)",
+        job_config=bigquery.QueryJobConfig(query_parameters=[
+            bigquery.ArrayQueryParameter("codes", "STRING", codes)]),
+    ).result()
+    return len(codes)
+
+
 def vector_search(query_vec, category: str | None, k: int = 6) -> list[VectorHit]:
     """Return the k nearest RTX codes to query_vec via BigQuery VECTOR_SEARCH.
 

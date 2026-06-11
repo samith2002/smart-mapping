@@ -419,6 +419,52 @@ every run, so updates apply with **no rebuild**.
 > Buckets: **input** (unmapped codes, auto-triggered) · **data** (live KB + reference) ·
 > **output** (mapped results) · **analyst-inbox** (`rules/` + `reviewed/`, analyst-writable).
 
+### Auto-refresh embeddings when the RTX master changes
+
+When the **RTX reference sheet** (the master codebook) is re-uploaded to the data
+bucket, its embeddings in BigQuery `code_vectors` are refreshed automatically:
+
+```
+upload RTX_TERM_Reference_sheet.xlsx → data bucket
+        │  (object.finalized, filename-filtered in code)
+   Eventarc ──► on_catalog_update  (Cloud Function)
+        │  fires the job
+        ▼
+   smart-mapping-vectors-job → embeds only NEW/CHANGED codes, upserts code_vectors,
+                               drops removed codes  (re-embedding an unchanged sheet is a no-op)
+```
+
+The refresh logic (`smart_mapping/gcp/refresh_vectors.py`) is **source-agnostic**:
+today it reads the catalog from the sheet; when the client provides the catalog as
+a **BigQuery table**, only `_load_records()` changes — the diff + embed + upsert
+core is unchanged, and the trigger becomes a scheduled/table-event refresh instead
+of a file event.
+
+**Deploy** (the job uses the same image; entrypoint = the refresh module):
+
+```bash
+SA=599659247462-compute@developer.gserviceaccount.com
+IMG=us-central1-docker.pkg.dev/smart-mapping-engine/smart-mapping/pipeline:latest
+
+gcloud run jobs create smart-mapping-vectors-job \
+  --image=$IMG --region=us-central1 --service-account="$SA" \
+  --command=python,-m,smart_mapping.gcp.refresh_vectors \
+  --set-env-vars="GCP_PROJECT=smart-mapping-engine"
+
+gcloud functions deploy smart-mapping-catalog-trigger \
+  --gen2 --region=us-central1 --runtime=python312 \
+  --source=trigger --entry-point=on_catalog_update \
+  --trigger-event-filters="type=google.cloud.storage.object.v1.finalized" \
+  --trigger-event-filters="bucket=smart-mapping-engine-data" \
+  --trigger-location=us-central1 \
+  --service-account="$SA" --run-service-account="$SA" \
+  --set-env-vars="GCP_PROJECT=smart-mapping-engine,REGION=us-central1,VECTORS_JOB=smart-mapping-vectors-job,CATALOG_FILE=RTX_TERM_Reference_sheet.xlsx"
+```
+
+> The trigger watches the whole `data` bucket and filters to the master filename
+> **in code** (`CATALOG_FILE`), since Eventarc filters by bucket + event type, not
+> object name.
+
 ### One-time / refresh: load the vector store
 
 After first deploy, or whenever the RTX catalog changes, embed it into BigQuery:

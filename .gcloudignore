@@ -1,0 +1,14 @@
+# Keep the Cloud Build upload small. The Dockerfile only needs
+# smart_mapping/ + input/ + Dockerfile + cloudbuild.yaml.
+.git/
+.venv/
+venv/
+observations/
+accuracy/
+smart_mapping/outputs/
+smart_mapping/staging_kb/
+staging_kb/
+**/__pycache__/
+*.pyc
+*.pptx
+*.log
