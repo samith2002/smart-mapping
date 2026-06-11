@@ -103,7 +103,8 @@ def cmd_batch(args):
 
     log(f"BATCH START | input={args.input} | rows={len(rows)} | run_id={run_id}")
 
-    results: list[dict] = []   # collected for GCS xlsx + BigQuery audit
+    results: list[dict] = []        # flat rows -> BigQuery audit
+    review_rows: list[dict] = []    # rich rows (incl. candidates) -> analyst-review xlsx
     n_ok = n_err = n_escalate = 0
     with out_path.open("w", newline="") as fout:
         w = csv.DictWriter(fout, fieldnames=fieldnames, extrasaction="ignore")
@@ -124,6 +125,16 @@ def cmd_batch(args):
                             use_exemplars=not args.no_exemplars)
                 out_row = m.to_row()
                 w.writerow(out_row); results.append(out_row)
+                review_rows.append({
+                    "standalone": m.standalone, "source_code": m.source_code,
+                    "source_description": m.source_description, "rtx_code": m.rtx_code,
+                    "rtx_description": m.rtx_description, "category": m.category,
+                    "product_group": m.product_group, "service_line": m.service_line,
+                    "jrp": m.jrp, "confidence": m.confidence, "escalate": m.escalate,
+                    "rationale": m.rationale,
+                    "candidates": [{"code": c.rtx_code, "desc": c.rtx_description,
+                                    "score": c.score} for c in m.rtx_candidates],
+                })
                 fout.flush()
                 n_ok += 1
                 if m.escalate:
@@ -138,35 +149,50 @@ def cmd_batch(args):
                     "source_description": desc, "error": str(exc),
                 }
                 w.writerow(err_row)
+                review_rows.append({
+                    "standalone": standalone, "source_code": code,
+                    "source_description": desc, "rtx_code": "", "rtx_description": "",
+                    "category": "", "product_group": "", "service_line": "", "jrp": "",
+                    "confidence": 0.0, "escalate": True,
+                    "rationale": f"ERROR: {exc}", "candidates": [],
+                })
                 fout.flush()
                 log(f"[{i:3d}/{len(rows)}] {code:20s} -> ERROR: {exc}")
 
     log(f"BATCH DONE | ok={n_ok} err={n_err} escalate={n_escalate} | "
         f"out={out_path}")
 
-    # xlsx is the preferred deliverable format. Keep the CSV for the live
-    # incremental write, then convert to xlsx under outputs/ and drop the CSV.
+    # The deliverable is the 3-sheet analyst-review workbook (Mapped / Needs
+    # Review / Candidates). The CSV is only the live incremental log; convert,
+    # then drop it.
     final_path = out_path
     try:
-        import pandas as pd
+        from smart_mapping.analyst_review import write_analyst_review
         outputs_dir = Path(__file__).resolve().parent / "outputs"
         outputs_dir.mkdir(exist_ok=True)
         xlsx_path = outputs_dir / (out_path.stem + ".xlsx")
-        pd.read_csv(out_path, dtype=str, keep_default_na=False).to_excel(xlsx_path, index=False)
+        write_analyst_review(review_rows, str(xlsx_path))
         out_path.unlink()  # remove the intermediate CSV
         final_path = xlsx_path
     except Exception as exc:
-        log(f"NOTE: could not convert to xlsx ({exc}); CSV kept at {out_path}")
+        log(f"NOTE: could not write analyst-review xlsx ({exc}); CSV kept at {out_path}")
 
-    # Cloud outputs: mapped xlsx -> GCS output bucket, rows -> BigQuery audit table.
+    # Cloud outputs: analyst-review xlsx -> GCS output bucket, rows -> BigQuery audit.
     if args.cloud and results:
-        import pandas as pd
-        from smart_mapping.gcp.storage_io import append_mappings, write_output
-        gcs_uri = write_output(pd.DataFrame(results), f"{stem}.mapped.xlsx", to_gcs=True)
-        log(f"GCS OUTPUT | {gcs_uri}")
+        from google.cloud import storage
+        from smart_mapping.gcp.config import get_config
+        from smart_mapping.gcp.storage_io import append_mappings
+        cfg = get_config()
+        if str(final_path).endswith(".xlsx"):
+            name = f"{stem}.mapped.xlsx"
+            storage.Client(project=cfg.project).bucket(cfg.output_bucket).blob(name)\
+                .upload_from_filename(str(final_path), content_type=(
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            gcs_uri = f"gs://{cfg.output_bucket}/{name}"
+            log(f"GCS OUTPUT | {gcs_uri}")
+            final_path = gcs_uri
         n_bq = append_mappings(results, run_id)
         log(f"BIGQUERY | appended {n_bq} rows to mappings (run_id={run_id})")
-        final_path = gcs_uri
 
     print(f"\nWrote {n_ok + n_err} rows to {final_path}")
     print(f"  auto-mapped: {n_ok - n_escalate}")
