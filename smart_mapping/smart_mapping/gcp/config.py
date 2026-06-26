@@ -23,14 +23,16 @@ class GcpConfig:
     data_bucket: str
     output_bucket: str
     gemini_model: str
+    gemini_location: str         # Vertex endpoint for Gemini — "global" for
+                                 # Gemini 3 (not yet on regional us-central1)
     embed_model: str
 
     # Token pricing (USD per 1M tokens) — the Vertex API returns token COUNTS
     # only, never cost, so USD is always an ESTIMATE = tokens × these rates.
     # Env-overridable because Google's published rates change; keep the cost
     # math out of the engine logic. Defaults are list prices for
-    # gemini-2.5-flash + text-embedding-005 (verify against current pricing).
-    # Note: gemini-2.5-flash is a thinking model — thought tokens are billed at
+    # gemini-3-flash + text-embedding-005 (verify against current pricing).
+    # Note: Gemini-3 Flash is a thinking model — thought tokens are billed at
     # the OUTPUT rate, so cost folds them in with output_tokens.
     price_in_per_1m: float
     price_out_per_1m: float
@@ -77,9 +79,10 @@ def get_config() -> GcpConfig:
         input_bucket=os.environ.get("GCS_INPUT_BUCKET", f"{project}-input"),
         data_bucket=os.environ.get("GCS_DATA_BUCKET", f"{project}-data"),
         output_bucket=os.environ.get("GCS_OUTPUT_BUCKET", f"{project}-output"),
-        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3-flash-preview"),
+        gemini_location=os.environ.get("GEMINI_LOCATION", "global"),
         embed_model=os.environ.get("VERTEX_EMBED_MODEL", "text-embedding-005"),
-        price_in_per_1m=float(os.environ.get("PRICE_IN_PER_1M", "0.30")),
-        price_out_per_1m=float(os.environ.get("PRICE_OUT_PER_1M", "2.50")),
+        price_in_per_1m=float(os.environ.get("PRICE_IN_PER_1M", "0.50")),
+        price_out_per_1m=float(os.environ.get("PRICE_OUT_PER_1M", "3.00")),
         price_embed_per_1m=float(os.environ.get("PRICE_EMBED_PER_1M", "0.025")),
     )

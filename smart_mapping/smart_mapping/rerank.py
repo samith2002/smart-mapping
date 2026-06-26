@@ -52,7 +52,7 @@ class RerankResult:
     raw_response: str
     # Token usage from the Gemini response's usage_metadata (counts only — the
     # API never returns cost). output_tokens already folds in thought tokens
-    # (gemini-2.5-flash is a thinking model; thoughts bill at the output rate).
+    # (Gemini-3 Flash is a thinking model; thoughts bill at the output rate).
     prompt_tokens: int = 0
     output_tokens: int = 0
     thought_tokens: int = 0
@@ -228,7 +228,8 @@ def rerank(
     from .gcp.config import get_config
 
     cfg = get_config()
-    client = genai.Client(vertexai=True, project=cfg.project, location=cfg.region)
+    # Gemini 3 is served from the global endpoint (not regional us-central1 yet).
+    client = genai.Client(vertexai=True, project=cfg.project, location=cfg.gemini_location)
 
     prompt = build_prompt(norm, category, rtx_candidates, exemplars, rule_hits)
     gen_config = types.GenerateContentConfig(
@@ -255,7 +256,7 @@ def rerank(
     data = _parse_json(raw)
 
     # Token usage — straight from the response, no extra call. Thought tokens
-    # (gemini-2.5-flash thinking) are separate and bill at the output rate, so
+    # (Gemini-3 Flash thinking) are separate and bill at the output rate, so
     # fold them into output_tokens for cost; total stays the API's own total.
     um = getattr(resp, "usage_metadata", None)
     prompt_tokens = int(getattr(um, "prompt_token_count", 0) or 0)

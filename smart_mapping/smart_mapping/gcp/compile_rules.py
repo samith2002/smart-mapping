@@ -177,7 +177,7 @@ def gemini_refine(line: str, glossary: dict, valid_pgs: list[str]) -> dict | Non
         return None
     try:
         s = get_config()
-        client = genai.Client(vertexai=True, project=s.project, location=s.region)
+        client = genai.Client(vertexai=True, project=s.project, location=s.gemini_location)
         prompt = (
             "Convert this analyst rule to a KB YAML rule. Output ONLY YAML.\n"
             f"Allowed predicates: source_code_prefix, source_code_suffix, source_code_regex, "
