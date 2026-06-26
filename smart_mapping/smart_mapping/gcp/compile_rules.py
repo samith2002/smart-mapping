@@ -142,6 +142,11 @@ def draft_rule(line: str, glossary: dict, idx: int, is_default: bool) -> dict:
     line = re.sub(r"^\[[^\]]+\]\s*", "", line)     # strip "[Accounting]" tag
     jrp = jrp_of(line); pg = pg_of(line); excl = exclusions_of(line); kws = keywords_of(line)
     prefix = prefix_from_glossary(line, glossary)
+    # An exclusion term must not also sit in the include list — a rule that both
+    # requires and forbids the same word can never fire. Drop the overlap.
+    if excl:
+        excl_low = [e.lower() for e in excl]
+        kws = [w for w in kws if not any(w in e or e in w for e in excl_low)]
     matches: dict = {}
     if prefix:
         matches["source_code_prefix"] = prefix
@@ -154,8 +159,11 @@ def draft_rule(line: str, glossary: dict, idx: int, is_default: bool) -> dict:
     if pg: rule["pin_pg"] = pg
     if jrp: rule["pin_jrp"] = jrp
     if kws: rule["prefer_rtx_with_keyword"] = kws[:3]
-    # confidence in the deterministic draft -> flag low-info ones for the LLM/human
-    rule["_needs_review"] = not (matches and (pg or jrp))
+    # Flag for LLM/human review when the draft is low-info, OR when the
+    # source_code_prefix was merely *inferred* from a glossary meaning appearing
+    # in the rule text — text describing a service doesn't prove the code starts
+    # with that abbreviation, so that guess needs confirmation.
+    rule["_needs_review"] = bool(prefix) or not (matches and (pg or jrp))
     return rule
 
 
@@ -163,14 +171,14 @@ def draft_rule(line: str, glossary: dict, idx: int, is_default: bool) -> dict:
 
 def gemini_refine(line: str, glossary: dict, valid_pgs: list[str]) -> dict | None:
     try:
-        from .config import get_settings           # deployed Vertex config
+        from .config import get_config             # deployed Vertex config
         import vertexai
         from vertexai.generative_models import GenerativeModel
     except Exception:
         return None
     try:
-        s = get_settings()
-        vertexai.init(project=s.project, location=s.location)
+        s = get_config()
+        vertexai.init(project=s.project, location=s.region)
         model = GenerativeModel(s.gemini_model)
         prompt = (
             "Convert this analyst rule to a KB YAML rule. Output ONLY YAML.\n"
