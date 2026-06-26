@@ -20,7 +20,7 @@ import time
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
-from google.api_core.exceptions import ResourceExhausted, ServiceUnavailable
+from google.genai.errors import APIError
 
 from .kb import RuleHit
 from .normalize import NormalizedInput
@@ -220,30 +220,35 @@ def rerank(
     *,
     model_name: str | None = None,
 ) -> RerankResult:
-    # Vertex AI Gemini — auth is IAM (ADC / runtime service account), no API key.
-    import vertexai
-    from vertexai.generative_models import GenerationConfig, GenerativeModel
+    # Vertex AI Gemini via the google-genai SDK — auth is IAM (ADC / runtime
+    # service account), no API key. (Replaces the deprecated vertexai SDK.)
+    from google import genai
+    from google.genai import types
 
     from .gcp.config import get_config
 
     cfg = get_config()
-    vertexai.init(project=cfg.project, location=cfg.region)
-    model = GenerativeModel(
-        model_name or cfg.gemini_model,
-        system_instruction=SYSTEM_INSTRUCTIONS,
-    )
+    client = genai.Client(vertexai=True, project=cfg.project, location=cfg.region)
 
     prompt = build_prompt(norm, category, rtx_candidates, exemplars, rule_hits)
-    gen_config = GenerationConfig(temperature=0.1, response_mime_type="application/json")
+    gen_config = types.GenerateContentConfig(
+        system_instruction=SYSTEM_INSTRUCTIONS,
+        temperature=0.1,
+        response_mime_type="application/json",
+    )
     # Retry transient Vertex errors (429 rate-limit / quota, 503) with
     # exponential backoff so a momentary spike doesn't fail the whole batch.
     resp = None
     for attempt in range(_MAX_RETRIES):
         try:
-            resp = model.generate_content(prompt, generation_config=gen_config)
+            resp = client.models.generate_content(
+                model=model_name or cfg.gemini_model,
+                contents=prompt,
+                config=gen_config,
+            )
             break
-        except (ResourceExhausted, ServiceUnavailable):
-            if attempt == _MAX_RETRIES - 1:
+        except APIError as e:
+            if getattr(e, "code", None) not in (429, 503) or attempt == _MAX_RETRIES - 1:
                 raise
             time.sleep(_BACKOFF_BASE * (2 ** attempt))
     raw = (resp.text if resp else "") or ""

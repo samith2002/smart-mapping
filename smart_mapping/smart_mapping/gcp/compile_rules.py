@@ -172,14 +172,12 @@ def draft_rule(line: str, glossary: dict, idx: int, is_default: bool) -> dict:
 def gemini_refine(line: str, glossary: dict, valid_pgs: list[str]) -> dict | None:
     try:
         from .config import get_config             # deployed Vertex config
-        import vertexai
-        from vertexai.generative_models import GenerativeModel
+        from google import genai
     except Exception:
         return None
     try:
         s = get_config()
-        vertexai.init(project=s.project, location=s.region)
-        model = GenerativeModel(s.gemini_model)
+        client = genai.Client(vertexai=True, project=s.project, location=s.region)
         prompt = (
             "Convert this analyst rule to a KB YAML rule. Output ONLY YAML.\n"
             f"Allowed predicates: source_code_prefix, source_code_suffix, source_code_regex, "
@@ -189,7 +187,8 @@ def gemini_refine(line: str, glossary: dict, valid_pgs: list[str]) -> dict | Non
             f"Company abbreviations: {glossary}\n"
             f"Rule: {line}\n"
         )
-        txt = model.generate_content(prompt).text
+        txt = client.models.generate_content(
+            model=s.gemini_model, contents=prompt).text
         m = re.search(r"```(?:yaml)?(.*?)```", txt, re.DOTALL)
         return yaml.safe_load(m.group(1) if m else txt)
     except Exception as e:

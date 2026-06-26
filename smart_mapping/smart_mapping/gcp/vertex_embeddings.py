@@ -36,22 +36,26 @@ def get_embed_tokens() -> int:
 
 
 @lru_cache(maxsize=1)
-def _model():
-    import vertexai
-    from vertexai.language_models import TextEmbeddingModel
+def _client():
+    # google-genai client targeting Vertex (replaces the deprecated vertexai SDK).
+    from google import genai
 
     cfg = get_config()
-    vertexai.init(project=cfg.project, location=cfg.region)
-    return TextEmbeddingModel.from_pretrained(cfg.embed_model)
+    return genai.Client(vertexai=True, project=cfg.project, location=cfg.region)
 
 
 def _embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
-    from vertexai.language_models import TextEmbeddingInput
+    from google.genai import types
 
-    inputs = [TextEmbeddingInput(text=t or " ", task_type=task_type) for t in texts]
+    cfg = get_config()
     for attempt in range(_MAX_RETRIES):
         try:
-            embs = _model().get_embeddings(inputs)
+            resp = _client().models.embed_content(
+                model=cfg.embed_model,
+                contents=[t or " " for t in texts],
+                config=types.EmbedContentConfig(task_type=task_type),
+            )
+            embs = resp.embeddings
             global _embed_tokens
             for e in embs:
                 stats = getattr(e, "statistics", None)
