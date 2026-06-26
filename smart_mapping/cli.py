@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from smart_mapping.pipeline import format_result, map_row
@@ -103,9 +105,20 @@ def cmd_batch(args):
 
     log(f"BATCH START | input={args.input} | rows={len(rows)} | run_id={run_id}")
 
+    # Reset the embedding token counter so get_embed_tokens() reflects only this
+    # run. Best-effort: the module is only present when GCP deps are installed.
+    started_at = datetime.now(timezone.utc)
+    try:
+        from smart_mapping.gcp.vertex_embeddings import reset_embed_tokens
+        reset_embed_tokens()
+    except Exception:
+        pass
+
     results: list[dict] = []        # flat rows -> BigQuery audit
     review_rows: list[dict] = []    # rich rows (incl. candidates) -> analyst-review xlsx
     n_ok = n_err = n_escalate = 0
+    sum_prompt_tok = sum_output_tok = sum_total_tok = 0
+    sum_conf = 0.0
     with out_path.open("w", newline="") as fout:
         w = csv.DictWriter(fout, fieldnames=fieldnames, extrasaction="ignore")
         w.writeheader()
@@ -124,7 +137,16 @@ def cmd_batch(args):
                             source_description=desc, source_class=cls, retriever=r,
                             use_exemplars=not args.no_exemplars)
                 out_row = m.to_row()
+                # Carry per-row token usage for the audit (not written to the
+                # CSV/xlsx, only to BigQuery mapping_results).
+                out_row["prompt_tokens"] = m.prompt_tokens
+                out_row["output_tokens"] = m.output_tokens
+                out_row["total_tokens"] = m.total_tokens
                 w.writerow(out_row); results.append(out_row)
+                sum_prompt_tok += m.prompt_tokens
+                sum_output_tok += m.output_tokens
+                sum_total_tok += m.total_tokens
+                sum_conf += float(m.confidence or 0.0)
                 review_rows.append({
                     "standalone": m.standalone, "source_code": m.source_code,
                     "source_description": m.source_description, "rtx_code": m.rtx_code,
@@ -180,9 +202,10 @@ def cmd_batch(args):
     # Cloud outputs: analyst-review xlsx -> GCS output bucket, rows -> BigQuery audit.
     if args.cloud and results:
         from google.cloud import storage
+        from smart_mapping.gcp.bq_audit import append_results, write_run
         from smart_mapping.gcp.config import get_config
-        from smart_mapping.gcp.storage_io import append_mappings
         cfg = get_config()
+        source_uri = args.input if str(args.input).startswith("gs://") else ""
         if str(final_path).endswith(".xlsx"):
             name = f"{stem}.mapped.xlsx"
             storage.Client(project=cfg.project).bucket(cfg.output_bucket).blob(name)\
@@ -191,8 +214,41 @@ def cmd_batch(args):
             gcs_uri = f"gs://{cfg.output_bucket}/{name}"
             log(f"GCS OUTPUT | {gcs_uri}")
             final_path = gcs_uri
-        n_bq = append_mappings(results, run_id)
-        log(f"BIGQUERY | appended {n_bq} rows to mappings (run_id={run_id})")
+
+        # Row-level results.
+        n_bq = append_results(results, run_id)
+        log(f"BIGQUERY | appended {n_bq} rows to mapping_results (run_id={run_id})")
+
+        # Run-level summary with token usage + estimated cost.
+        try:
+            from smart_mapping.gcp.vertex_embeddings import get_embed_tokens
+            embed_tok = get_embed_tokens()
+        except Exception:
+            embed_tok = 0
+        finished_at = datetime.now(timezone.utc)
+        write_run({
+            "run_id": run_id,
+            "standalone": args.standalone or stem,
+            "status": "completed",
+            "source_uri": source_uri,
+            "engine_sha": os.environ.get("GIT_SHA", ""),
+            "n_rows": n_ok + n_err,
+            "n_auto_accepted": n_ok - n_escalate,
+            "n_escalated": n_escalate,
+            "n_errors": n_err,
+            "avg_confidence": round(sum_conf / n_ok, 4) if n_ok else None,
+            "prompt_tokens": sum_prompt_tok,
+            "output_tokens": sum_output_tok,
+            "total_tokens": sum_total_tok,
+            "embed_tokens": embed_tok,
+            "duration_secs": round((finished_at - started_at).total_seconds(), 2),
+            "started_at": started_at.isoformat(),
+            "finished_at": finished_at.isoformat(),
+        })
+        est = cfg.estimate_cost(sum_prompt_tok, sum_output_tok, embed_tok)
+        log(f"BIGQUERY | mapping_runs row written | tokens: "
+            f"in={sum_prompt_tok} out={sum_output_tok} embed={embed_tok} "
+            f"| est_cost=${est:.4f}")
 
     print(f"\nWrote {n_ok + n_err} rows to {final_path}")
     print(f"  auto-mapped: {n_ok - n_escalate}")

@@ -212,4 +212,11 @@ bca8cea  Add InspectAll standalone
 - Build a Cooper KB (Cooper is 445 codes with no tenant KB; would mirror Greg's structure).
 - Add `outpost` to universal frequency exclude list to fix `z-OMS*` Greg edge case.
 - Rule miner — auto-propose pins from labeled mappings for analyst approval (discussed conceptually, not built).
-- Embeddings backend currently Gemini (`gemini-embedding-001`, 3072d) — could swap to local sentence-transformers if API cost becomes an issue.
+- Embeddings backend is Vertex AI **`text-embedding-005`, 768d** (env `VERTEX_EMBED_MODEL`, default in `gcp/config.py`). Verified live: the `code_vectors` table holds 885 rows × 768-dim vectors. (Earlier notes said `gemini-embedding-001`/3072d — that was wrong.) Could swap to local sentence-transformers if API cost becomes an issue.
+
+## BigQuery tables (live — project `smart-mapping-engine`, dataset `smart_mapping`)
+
+Two tables; the pipeline opens both via `gcp/config.py` (`vectors_fqn` / `mappings_fqn`).
+
+- **`code_vectors`** (885 rows) — the RAG search index behind Step 4. One row per RTX code: `rtx_code` (REQUIRED), `rtx_description`, `category`, `product_group`, `service_line`, `rtx_class`, `source`, `embedding` (REPEATED FLOAT, **768d**). Kept in sync incrementally by `refresh_vectors.py` (embed new/changed, upsert, drop removed).
+- **`mappings`** (audit log, append-only) — one row per mapped code, every run. Cols: `run_id`, `standalone`, `source_code`, `source_description`, `rtx_code`, `rtx_description`, `category`, `product_group`, `service_line`, `jrp`, `confidence` (FLOAT), `pattern`, `escalate` (BOOL), `rules_fired`, `rationale`, `mapped_at` (TIMESTAMP). **Never deduped** — re-running a standalone appends a fresh `run_id` batch, so "latest" queries must filter by most-recent `run_id` per standalone. No partitioning/clustering yet.

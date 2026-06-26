@@ -45,6 +45,12 @@ class MappingResult:
     jrp_detail: JrpResult
     confidence_detail: ConfidenceReport
 
+    # Per-row LLM token usage (from the Gemini rerank call). Embedding tokens are
+    # tracked at the batch level via the vertex_embeddings counter, not per row.
+    prompt_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
+
     def to_row(self) -> dict:
         """Compact dict for CSV / spreadsheet output."""
         return {
@@ -170,6 +176,9 @@ def map_row(
         rerank=rr,
         jrp_detail=jrp,
         confidence_detail=conf,
+        prompt_tokens=rr.prompt_tokens,
+        output_tokens=rr.output_tokens,
+        total_tokens=rr.total_tokens,
     )
 
 

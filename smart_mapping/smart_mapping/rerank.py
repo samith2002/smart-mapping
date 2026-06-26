@@ -50,6 +50,13 @@ class RerankResult:
     model_confidence: float       # 0..1 self-rated by LLM
     rationale: str
     raw_response: str
+    # Token usage from the Gemini response's usage_metadata (counts only — the
+    # API never returns cost). output_tokens already folds in thought tokens
+    # (gemini-2.5-flash is a thinking model; thoughts bill at the output rate).
+    prompt_tokens: int = 0
+    output_tokens: int = 0
+    thought_tokens: int = 0
+    total_tokens: int = 0
 
 
 SYSTEM_INSTRUCTIONS = """You are a domain expert in pest-control service-code mapping for RTX.
@@ -242,12 +249,25 @@ def rerank(
     raw = (resp.text if resp else "") or ""
     data = _parse_json(raw)
 
+    # Token usage — straight from the response, no extra call. Thought tokens
+    # (gemini-2.5-flash thinking) are separate and bill at the output rate, so
+    # fold them into output_tokens for cost; total stays the API's own total.
+    um = getattr(resp, "usage_metadata", None)
+    prompt_tokens = int(getattr(um, "prompt_token_count", 0) or 0)
+    cand_tokens = int(getattr(um, "candidates_token_count", 0) or 0)
+    thought_tokens = int(getattr(um, "thoughts_token_count", 0) or 0)
+    total_tokens = int(getattr(um, "total_token_count", 0) or 0)
+
     return RerankResult(
         rtx_code=str(data.get("rtx_code", "")).strip(),
         pattern=str(data.get("pattern", "direct_match")).strip(),
         model_confidence=float(data.get("model_confidence", 0.0)),
         rationale=str(data.get("rationale", "")).strip(),
         raw_response=raw,
+        prompt_tokens=prompt_tokens,
+        output_tokens=cand_tokens + thought_tokens,
+        thought_tokens=thought_tokens,
+        total_tokens=total_tokens,
     )
 
 

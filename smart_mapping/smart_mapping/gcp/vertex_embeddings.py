@@ -18,6 +18,22 @@ from .config import get_config
 _BATCH = 50
 _MAX_RETRIES = 5
 
+# Per-process token accumulator. embed_query() is called deep inside retrieval
+# (cli -> map_row -> retrieve -> vector_search -> embed_query), so threading a
+# return value up would touch many signatures; a module counter the batch loop
+# resets/reads at run boundaries is the pragmatic seam. Counts come straight
+# from each embedding's .statistics.token_count (the API's own count).
+_embed_tokens = 0
+
+
+def reset_embed_tokens() -> None:
+    global _embed_tokens
+    _embed_tokens = 0
+
+
+def get_embed_tokens() -> int:
+    return _embed_tokens
+
 
 @lru_cache(maxsize=1)
 def _model():
@@ -35,7 +51,12 @@ def _embed_batch(texts: list[str], task_type: str) -> list[list[float]]:
     inputs = [TextEmbeddingInput(text=t or " ", task_type=task_type) for t in texts]
     for attempt in range(_MAX_RETRIES):
         try:
-            return [e.values for e in _model().get_embeddings(inputs)]
+            embs = _model().get_embeddings(inputs)
+            global _embed_tokens
+            for e in embs:
+                stats = getattr(e, "statistics", None)
+                _embed_tokens += int(getattr(stats, "token_count", 0) or 0)
+            return [e.values for e in embs]
         except Exception:  # noqa: BLE001 — retry transient Vertex errors
             if attempt == _MAX_RETRIES - 1:
                 raise

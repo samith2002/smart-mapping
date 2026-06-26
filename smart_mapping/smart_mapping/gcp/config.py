@@ -25,6 +25,17 @@ class GcpConfig:
     gemini_model: str
     embed_model: str
 
+    # Token pricing (USD per 1M tokens) — the Vertex API returns token COUNTS
+    # only, never cost, so USD is always an ESTIMATE = tokens × these rates.
+    # Env-overridable because Google's published rates change; keep the cost
+    # math out of the engine logic. Defaults are list prices for
+    # gemini-2.5-flash + text-embedding-005 (verify against current pricing).
+    # Note: gemini-2.5-flash is a thinking model — thought tokens are billed at
+    # the OUTPUT rate, so cost folds them in with output_tokens.
+    price_in_per_1m: float
+    price_out_per_1m: float
+    price_embed_per_1m: float
+
     @property
     def vectors_fqn(self) -> str:
         return f"{self.project}.{self.dataset}.{self.vectors_table}"
@@ -32,6 +43,25 @@ class GcpConfig:
     @property
     def mappings_fqn(self) -> str:
         return f"{self.project}.{self.dataset}.{self.mappings_table}"
+
+    @property
+    def runs_fqn(self) -> str:
+        return f"{self.project}.{self.dataset}.mapping_runs"
+
+    @property
+    def results_fqn(self) -> str:
+        return f"{self.project}.{self.dataset}.mapping_results"
+
+    def estimate_cost(self, in_tokens: int, out_tokens: int, embed_tokens: int) -> float:
+        """USD estimate for a run from its token counts. The API never returns
+        cost, so this is tokens × configured rates. `out_tokens` should already
+        include thought tokens (billed at the output rate)."""
+        return round(
+            in_tokens / 1e6 * self.price_in_per_1m
+            + out_tokens / 1e6 * self.price_out_per_1m
+            + embed_tokens / 1e6 * self.price_embed_per_1m,
+            6,
+        )
 
 
 @lru_cache(maxsize=1)
@@ -49,4 +79,7 @@ def get_config() -> GcpConfig:
         output_bucket=os.environ.get("GCS_OUTPUT_BUCKET", f"{project}-output"),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
         embed_model=os.environ.get("VERTEX_EMBED_MODEL", "text-embedding-005"),
+        price_in_per_1m=float(os.environ.get("PRICE_IN_PER_1M", "0.30")),
+        price_out_per_1m=float(os.environ.get("PRICE_OUT_PER_1M", "2.50")),
+        price_embed_per_1m=float(os.environ.get("PRICE_EMBED_PER_1M", "0.025")),
     )
