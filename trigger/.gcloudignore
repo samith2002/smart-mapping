@@ -1,0 +1,6 @@
+# Keep the deployed function package clean — only main.py, autotrigger.py,
+# and requirements.txt are needed at runtime.
+__pycache__/
+.pytest_cache/
+*.pyc
+test_*.py
