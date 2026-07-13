@@ -102,14 +102,33 @@ def _load_cooper_mappings() -> pd.DataFrame:
     return df
 
 
+def _load_reviewed_mappings() -> pd.DataFrame:
+    """Analyst-approved corrections promoted into the exemplar corpus (the
+    compounding loop). Same schema as the prod sheets, plus a ``source`` tag so
+    these human-verified rows are auditable/reversible and can be weighted above
+    lazy historical mappings. Graceful no-op if the file isn't present."""
+    path = _data_dir() / "reviewed_mappings.xlsx"
+    if not path.exists():
+        return pd.DataFrame()
+    df = pd.read_excel(path, sheet_name="reviewed_mappings")
+    if "source" not in df.columns:
+        df["source"] = "analyst_approved"
+    return df.dropna(subset=["source_code", "rtx_code"]).reset_index(drop=True)
+
+
 def load_mappings() -> pd.DataFrame:
     """Unified labeled (standalone → RTX) corpus of VERIFIED standalones only.
 
     Greg + Cooper are signed off. Assured was excluded while under review and
     its workbook has been dropped from the project; add a new ``_load_*`` here
     to bring another verified standalone into the exemplar corpus.
+
+    Analyst-approved corrections (``reviewed_mappings.xlsx``) are unioned in via
+    ``_load_reviewed_mappings`` — the compounding loop that lets a human fix stop
+    the same mistake from recurring.
     """
-    parts = [_load_greg_mappings(), _load_cooper_mappings()]
+    parts = [_load_greg_mappings(), _load_cooper_mappings(), _load_reviewed_mappings()]
+    parts = [p for p in parts if not p.empty]
     cols = ["standalone", "source_code", "source_description",
             "rtx_code", "rtx_description", "category", "product_group",
             "service_line", "rtx_class"]

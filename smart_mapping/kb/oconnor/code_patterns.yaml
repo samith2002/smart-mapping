@@ -39,3 +39,39 @@ patterns:
     pin_rtx_code: "PEST-1-4-99"
     pin_pg: "Wildlife"
     pin_jrp: R
+
+  # ---------------------------------------------------------------------
+  # Analyst-approved corrections (Oconnor_analyst_review).
+  # ---------------------------------------------------------------------
+  - name: subcontracted_work
+    description: >
+      Subcontracted termite work (re-fumigation / fumigation "Subcontracted")
+      -> SUBCONTRACTOR. Evidence: TERMITE-REFUME, TERMSFUM. Analyst correction:
+      these were landing on TERM-2-2-16.
+    matches:
+      desc_contains: "subcontract"
+    pin_rtx_code: "SUBCONTRACTOR"
+    pin_pg: "Other Termite Services"
+    pin_jrp: J
+    confidence_boost: +0.20
+  - name: bounced_check_to_collections
+    description: >
+      Bounced checks / stop payments -> COLLECTION-SENT (Bad Debt to Collections).
+      Analyst correction: NSF/STOP PYMT was defaulting to General Pest. Keyed on
+      "bounced check"/"stop payment" so it does NOT touch SVC CHARGE-NSF (->FC).
+    matches:
+      desc_contains_any: ["bounced check", "stop payment"]
+    pin_rtx_code: "COLLECTION-SENT"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+    confidence_boost: +0.20
+  - name: customer_refund_to_adjustment
+    description: >
+      Customer refunds -> ADJUSTMENT (accounting). Analyst correction: REFUND was
+      defaulting to General Pest.
+    matches:
+      source_code_prefix: "REFUND"
+    pin_rtx_code: "ADJUSTMENT"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+    confidence_boost: +0.20

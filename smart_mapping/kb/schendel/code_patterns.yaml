@@ -281,22 +281,54 @@ patterns:
     pin_rtx_code: "TERM-2-2-40"
     pin_pg: "Subterranean"
     pin_jrp: R
+  # --- Termite inspection sub-family (analyst-approved corrections) ---------
+  # The old t_sentricon_inspection / t_callback_or_liquid_inspection rules were
+  # too coarse: they flattened curative, callback, and liquid inspections onto
+  # one code each. Split per the analyst review (Schendel_analyst_review).
+  - name: t_sentricon_curative_inspection
+    description: >
+      Sentricon CURATIVE inspection (T INSP SC) -> TERM-2-2-41. Analyst
+      correction: was over-pinned to TERM-2-6-97 by t_sentricon_inspection.
+    matches:
+      source_code_regex: "INSP SC"
+    pin_rtx_code: "TERM-2-2-41"
+    pin_pg: "Eastern Sub"
+    pin_jrp: R
+    confidence_boost: +0.20
   - name: t_sentricon_inspection
-    description: "Termite Sentricon inspection (curative or preventative) -> TERM-2-6-97."
+    description: "Termite Sentricon PREVENTATIVE inspection -> TERM-2-6-97 (curative handled above)."
     matches:
       source_code_prefix: "T "
       and_desc_contains_all: ["sentricon", "inspection"]
+      and_exclude_if_desc_contains: ["curative"]
     pin_rtx_code: "TERM-2-6-97"
     pin_pg: "Subterranean"
     pin_jrp: R
-  - name: t_callback_or_liquid_inspection
-    description: "Termite callback / liquid inspection -> TERM-2-98-26."
+  - name: t_callback_inspection
+    description: >
+      Termite CALLBACK inspection (T INSP CB) -> TERM-2-98-93 (Termite Follow Up
+      Corrective). Analyst correction: was lumped into TERM-2-98-26.
     matches:
-      source_code_prefix: "T "
-      and_desc_contains_any: ["callback inspection", "liquid inspection"]
-    pin_rtx_code: "TERM-2-98-26"
-    pin_pg: "Subterranean"
-    pin_jrp: R
+      source_code_regex: "INSP CB"
+    pin_rtx_code: "TERM-2-98-93"
+    pin_pg: "Eastern Sub"
+    pin_jrp: J
+    confidence_boost: +0.20
+  - name: t_liquid_inspection
+    description: >
+      Termite LIQUID inspection (T LQ INSP) -> Commercial TERM-2-98-25 /
+      Residential TERM-2-98-26. Analyst correction: was lumped into TERM-2-98-26.
+    matches:
+      source_code_regex: "LQ INSP"
+    pin_pg: "Eastern Sub"
+    confidence_boost: +0.20
+    sub_rules:
+      - if_desc_contains: "commercial"
+        pin_rtx_code: "TERM-2-98-25"
+        pin_jrp: R
+      - if_desc_contains: "residential"
+        pin_rtx_code: "TERM-2-98-26"
+        pin_jrp: R
   - name: t_advance_inspection
     matches:
       source_code_prefix: "T "
@@ -356,6 +388,41 @@ patterns:
     prefer_rtx_with_keyword: ["upsale", "additional"]
     pin_pg: "Home & Bldg Solutions"
     pin_jrp: J
+  - name: upsale_1x_termite_commercial
+    description: >
+      Analyst correction: Upsale 1X Termite Commercial (UPSALE-1XTCOM) -> PEST-1-6-2.
+      Surgical exact-code pin — the UPSALE family maps inconsistently per variant,
+      so no broad rule; this one code only.
+    matches:
+      source_code_regex: "^UPSALE-1XTCOM"
+    pin_rtx_code: "PEST-1-6-2"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.25
+
+  # =====================================================================
+  # MOLE/VOLE recurring — analyst correction. COM/RES twins map to different
+  # codes, so this must be a KB rule (exemplars can't separate them). One-time
+  # mole/vole is left to retrieval/exemplars (MOLE VOLE - COM -> PEST-1-5-49).
+  # =====================================================================
+  - name: mole_vole_recurring_commercial
+    description: "Mole/Vole recurring COMMERCIAL -> PEST-1-6-8. Analyst correction."
+    matches:
+      desc_contains: "mole"
+      and_desc_contains_all: ["recurring", "commercial"]
+    pin_rtx_code: "PEST-1-6-8"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+  - name: mole_vole_recurring_residential
+    description: "Mole/Vole recurring RESIDENTIAL -> PEST-1-6-9. Analyst correction."
+    matches:
+      desc_contains: "mole"
+      and_desc_contains_all: ["recurring", "residential"]
+    pin_rtx_code: "PEST-1-6-9"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
 
   # =====================================================================
   # WASP -> filed under Fly product group in RTX
