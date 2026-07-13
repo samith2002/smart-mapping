@@ -1,0 +1,34 @@
+# Hometown-specific default buckets — accounting / misc rows.
+# Mined from the Hometown-Codes ground truth. Only the clear, repeatable
+# accounting conventions are pinned; idiosyncratic one-off discount/adjustment
+# codes are left to the LLM.
+
+defaults:
+
+  - name: work_order_service_call
+    description: >
+      Work orders and bare service calls are booked as an Opportunity Call,
+      not a service. Evidence: WORK ORDER, SERVICE CA -> OPPORTUNITY CAL.
+    matches:
+      desc_contains_any: ["work order", "service call"]
+    pin_rtx_code: "OPPORTUNITY CAL"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+
+  - name: balance_forward
+    description: >
+      Balance-forward ledger line -> BALFWD (accounting). Evidence: BALFWD.
+    matches:
+      source_code_prefix: "BALFWD"
+    pin_rtx_code: "BALFWD"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+
+  - name: payment_history
+    description: >
+      Payment-history ledger line -> PAYHIST (accounting). Evidence: PAYHIST.
+    matches:
+      source_code_prefix: "PAYHIST"
+    pin_rtx_code: "PAYHIST"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F

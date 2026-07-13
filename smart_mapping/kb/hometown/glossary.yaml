@@ -1,0 +1,13 @@
+# Hometown-specific glossary additions (layered on top of universal glossary).
+# Expands Hometown shorthand so rules and retrieval see the full terms.
+
+abbreviations:
+  ghp: "general household pest control"
+  gpc: "general pest control"
+  pc: "pest control"
+  ipm: "integrated pest management"
+  ots: "one time service"
+  app: "annual prepay"
+  rsm: "rodent station monitoring"
+  scp: "smart choice package"
+  wdir: "wood destroying insect report"

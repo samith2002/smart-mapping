@@ -1,0 +1,272 @@
+# Hometown-specific source-code patterns.
+# Mined from the human-filled Hometown-Codes ground truth.
+#
+# Only clear, repeatable conventions and unambiguous families are encoded here.
+# Defensible / contradictory judgment calls are deliberately left to the LLM:
+#   - snake repellent (APP_SNAKE->PEST-1-6-12 vs SNAKE->PEST-1-5-131 — inconsistent)
+#   - CHECK CAGES/TRAPS -> PEST-1-3-13 (a fly-trap code; looks like human drift)
+#   - RODENT REP -> TREE-32-3-370 (a deer-repellent code; looks like human drift)
+# Suggestions act as retrieval boosts + LLM hints, never hard pins.
+
+patterns:
+
+  # =====================================================================
+  # ATTIC services all bucket into PEST-1-11-6 regardless of the action
+  # (fog / clean / dust / disinfect / insulation). Strong, 5 examples.
+  # =====================================================================
+  - name: attic_services
+    description: >
+      Any attic service -> PEST-1-11-6 (Insulation - Attic Corrective).
+      Evidence: ATTIC FOG, ATTICCLEAN, ATTICDUST, DISINFECT (attic
+      disinfecting), INSULATION all -> PEST-1-11-6.
+    matches:
+      desc_contains: "attic"
+    pin_rtx_code: "PEST-1-11-6"
+    pin_pg: "Home & Bldg Solutions"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # RODENT — modality drives the code. Keyed on "rodent" + the action.
+  # Proofing (RODENT/PRF->PEST-1-5-1), inspection (RODENTINSP, unmapped)
+  # and repellent (drift) deliberately fall through to retrieval/LLM.
+  # =====================================================================
+  - name: rodent_bait_station
+    description: >
+      Rodent bait-station monitoring -> ESTIMATE ROD BS.
+      Evidence: APP_RODENT, IPM RSM, RODENT STA all -> ESTIMATE ROD BS.
+    matches:
+      desc_contains: "rodent"
+      and_desc_contains_any: ["bait station", "station monitoring"]
+    pin_rtx_code: "ESTIMATE ROD BS"
+    pin_pg: "General Pest"
+    pin_jrp: J
+    confidence_boost: +0.15
+
+  - name: rodent_exclusion
+    description: >
+      Rodent exclusion / screening -> ESTIMATE ROD EX (Wildlife).
+      Evidence: RODENT SCR "RODENT EXCLUSION (SCREENING-FOAMING)".
+    matches:
+      desc_contains: "rodent"
+      and_desc_contains_any: ["exclusion", "screening"]
+    pin_rtx_code: "ESTIMATE ROD EX"
+    pin_pg: "Wildlife"
+    pin_jrp: J
+
+  - name: rodent_traps
+    description: >
+      Rodent trapping -> PEST-1-5-49 (Rodent - Trapping Corrective).
+      Evidence: RODENT TRAPS "RODENT TRAPS PLACED".
+    matches:
+      desc_contains: "rodent"
+      and_desc_contains: "trap"
+    pin_rtx_code: "PEST-1-5-49"
+    pin_pg: "General Pest"
+    pin_jrp: J
+
+  - name: rodent_renewal
+    description: >
+      Rodent control renewal -> C RODENT CONTRL.
+      Evidence: RODENT REN "RODENT CONTROL SERVICE -RENEWAL".
+    matches:
+      desc_contains: "rodent"
+      and_desc_contains: "renewal"
+    pin_rtx_code: "C RODENT CONTRL"
+    pin_pg: "General Pest"
+    pin_jrp: R
+
+  # =====================================================================
+  # TERMITE family. Consistent, keyed on termite type + action.
+  # =====================================================================
+  - name: drywood_fumigation
+    description: >
+      Drywood termite / tent fumigation -> TERM-2-2-16 (Fumigation Drywood).
+      Evidence: DRYWOOD, FUMIGATION "TENT FUMIGATION TREATMENT".
+      "tent fumigation" (not bare "fumigation") avoids the BEDBUG FUMIGATION collision.
+    matches:
+      desc_contains_any: ["drywood", "tent fumigation"]
+    pin_rtx_code: "TERM-2-2-16"
+    pin_pg: "Drywood"
+    pin_jrp: J
+
+  - name: subterranean_pretreat
+    description: >
+      Subterranean termite pre-treat / pre-construction -> TERM-SUB.
+      Evidence: PRE-TREAT, ST both "SUB-TERR. TERMITE PRE-TREAT".
+    matches:
+      desc_contains_any: ["pre-treat", "pretreat"]
+    pin_rtx_code: "TERM-SUB"
+    pin_pg: "Eastern Sub"
+    pin_jrp: J
+
+  - name: subterranean_retreatment
+    description: >
+      Subterranean termite re-treatment -> TERM-2-2-47 (Bait Corr Retreat).
+      Evidence: SUBTERRETR "SUBTERRANEAN TERMITE RE-TREATMENT".
+    matches:
+      desc_contains: "subterranean"
+      and_desc_contains_any: ["re-treatment", "retreatment"]   # NOT "re-treat" (substring of pre-treat)
+    pin_rtx_code: "TERM-2-2-47"
+    pin_pg: "Eastern Sub"
+    pin_jrp: R
+
+  - name: subterranean_treatment
+    description: >
+      Subterranean termite treatment (not re-treat / pre-treat / renewal)
+      -> TERM-2-5-13. Evidence: SUBTERRTRE "SUBTERRANEAN TERMITE TREATMENT".
+    matches:
+      desc_contains: "subterranean"
+      and_desc_contains: "treatment"
+      and_exclude_if_desc_contains: ["re-treatment", "re-treat", "pre-treat", "renewal"]
+    pin_rtx_code: "TERM-2-5-13"
+    pin_pg: "Eastern Sub"
+    pin_jrp: J
+
+  - name: subterranean_formosan_renewal
+    description: >
+      Subterranean / Formosan termite renewal -> TERM-2-3-1 (Legacy Termite
+      Renewal Warranty). Evidence: FORMOSRNWL, SUBTERRNWL.
+    matches:
+      desc_contains_any: ["subterranean", "formosan"]
+      and_desc_contains: "renewal"
+    pin_rtx_code: "TERM-2-3-1"
+    pin_pg: "Eastern Sub"
+    pin_jrp: R
+
+  - name: sentricon_install
+    description: >
+      Sentricon installation -> SENT INSTALL. Evidence: SEN-INSTALL.
+    matches:
+      desc_contains: "sentricon"
+      and_desc_contains: "install"
+    pin_rtx_code: "SENT INSTALL"
+    pin_pg: "Eastern Sub"
+    pin_jrp: J
+
+  - name: sentricon_renewal
+    description: >
+      Sentricon renewal -> SENT RENEWAL. Evidence: SEN-RENEWAL "Sentricon AA Renewal".
+    matches:
+      desc_contains: "sentricon"
+      and_desc_contains: "renewal"
+    pin_rtx_code: "SENT RENEWAL"
+    pin_pg: "Other Termite Services"
+    pin_jrp: R
+
+  - name: sentricon_protection
+    description: >
+      Sentricon protection plan -> TERM-2-6-65. Evidence: SEN-PRO
+      "Sentricon Termite Protection Plan".
+    matches:
+      desc_contains: "sentricon"
+      and_desc_contains: "protection"
+    pin_rtx_code: "TERM-2-6-65"
+    pin_pg: "Other Termite Services"
+    pin_jrp: R
+
+  - name: termite_inspection
+    description: >
+      Termite inspection -> TERM-2-98-29 (Termite Stewardship Inspection).
+      Evidence: T-INSPECTION, TERM/INSPT.
+    matches:
+      desc_contains: "termite"
+      and_desc_contains: "inspection"
+    pin_rtx_code: "TERM-2-98-29"
+    pin_jrp: J
+
+  - name: termite_stations
+    description: >
+      Termite monitoring stations -> TERM-2-98-10 (Termite Station Location Check).
+      Evidence: TERMITESTA "TERMITE MONITORING SYSTEM-TERMITE STATIONS".
+    matches:
+      desc_contains: "termite"
+      and_desc_contains: "station"
+    pin_rtx_code: "TERM-2-98-10"
+    pin_pg: "Other Termite Services"
+    pin_jrp: R
+
+  # =====================================================================
+  # TICK treatment -> PEST-1-3-46. Keyed on tick + treatment (tick
+  # maintenance / control-program map elsewhere, so require "treatment").
+  # =====================================================================
+  - name: tick_treatment
+    description: >
+      Tick treatment -> PEST-1-3-46 (Tick Control - Corrective).
+      Evidence: TICK TREA, TICK TREAT.
+    matches:
+      desc_contains: "tick"
+      and_desc_contains: "treatment"
+    pin_rtx_code: "PEST-1-3-46"
+    pin_pg: "Mosquito&Tick"
+    pin_jrp: J
+
+  # =====================================================================
+  # LAWN / SHRUB pest control -> LAWN-31-5-955 (excluding plan/grub which
+  # map to LAWN-31-3-451). Evidence: LAWN PEST, LAWN PEST-IPM.
+  # =====================================================================
+  - name: lawn_shrub_pest
+    description: >
+      Lawn/shrub pest control -> LAWN-31-5-955 (Shrub Care Service).
+      Evidence: LAWN PEST, LAWN PEST-IPM. Excludes "plan"/"grub" which
+      Hometown maps to LAWN-31-3-451.
+    matches:
+      desc_contains: "lawn"
+      and_desc_contains: "pest"
+      and_exclude_if_desc_contains: ["plan", "grub", "perimeter"]
+    pin_rtx_code: "LAWN-31-5-955"
+    pin_pg: "Lawn Care"
+    pin_jrp: R
+
+  # =====================================================================
+  # FERTILIZATION splits by target (lawn / palm / shrub). LAWN FERT
+  # description reads "LAWN/SHRUB/PALM FERTILIZATION", so palm/shrub
+  # rules exclude "lawn" to keep that row on the lawn code.
+  # =====================================================================
+  - name: lawn_fertilization
+    description: >
+      Lawn fertilization -> C FERTILIZER. Evidence: APP_FERT, LAWN FERT.
+    matches:
+      desc_contains: "lawn"
+      and_desc_contains: "fert"
+    pin_rtx_code: "C FERTILIZER"
+    pin_pg: "Lawn Care"
+    pin_jrp: R
+
+  - name: palm_fertilization
+    description: >
+      Palm-tree fertilization -> TREE-32-5-2 (Tree Palm Care). Evidence: PALM FERT.
+    matches:
+      desc_contains: "palm"
+      and_desc_contains: "fert"
+      and_exclude_if_desc_contains: ["lawn", "shrub"]
+    pin_rtx_code: "TREE-32-5-2"
+    pin_pg: "Lawn Care"
+    pin_jrp: R
+
+  - name: shrub_fertilization
+    description: >
+      Shrub fertilization -> TREE-32-4-120 (Tree Shrub Fertilization).
+      Evidence: SHRUB FERT.
+    matches:
+      desc_contains: "shrub"
+      and_desc_contains: "fert"
+      and_exclude_if_desc_contains: ["lawn", "palm"]
+    pin_rtx_code: "TREE-32-4-120"
+    pin_pg: "Lawn Care"
+    pin_jrp: R
+
+  # =====================================================================
+  # GENERAL household pest control -> PEST-1-5-1. "Once per year" GHP is
+  # a different code (PEST-1-5-2), so exclude it.
+  # =====================================================================
+  - name: general_household_pest
+    description: >
+      General household pest control -> PEST-1-5-1. Evidence: GENERAL,
+      APP_GENERAL. Excludes "once per year" (ANNUAL GHP -> PEST-1-5-2).
+    matches:
+      desc_contains: "general household pest"
+      and_exclude_if_desc_contains: ["once per year"]
+    pin_rtx_code: "PEST-1-5-1"
+    pin_pg: "General Pest"
+    pin_jrp: J

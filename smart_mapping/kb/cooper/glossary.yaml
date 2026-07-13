@@ -1,0 +1,6 @@
+# Cooper source-code conventions (billing variants that do NOT change the mapping).
+abbreviations:
+  pp: "prepay"
+  cb: "commercial billing variant"
+  se: "service variant"
+  ss: "service surcharge variant"
