@@ -267,6 +267,18 @@ def cmd_compile(args):
     Cloud Run Job without a second image.
     """
     from smart_mapping.gcp.compile_rules import run_compile
+
+    # Pull the live catalog from the bucket first. validate() checks every
+    # compiled pin_pg against the catalog's product groups, so compiling against
+    # the catalog baked into the image would validate rules using a stale PG list
+    # (and silently flag good rules, or pass bad ones) the moment the client
+    # updates the reference sheet.
+    if args.cloud:
+        from smart_mapping.gcp.storage_io import sync_input_from_gcs
+        in_dir = sync_input_from_gcs()
+        if in_dir:
+            os.environ["SMART_MAPPING_DATA_DIR"] = in_dir
+
     run_compile(args.doc, args.tenant, apply=args.apply, force=args.force,
                 cloud=args.cloud, backtest_path=args.backtest_path,
                 model_name=args.model_name)
