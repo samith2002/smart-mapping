@@ -1059,6 +1059,31 @@ def compile_doc(doc: str, tenant: str, *, model_name: str | None = None,
     return data, rep, fires
 
 
+def discover_backtest(tenant: str) -> str | None:
+    """The tenant's own service-code sheet in the bucket, if it's there.
+
+    Without a backtest the review sheet can only say "these rules parsed" — it
+    can't say whether any of them actually FIRE. That's the difference between a
+    report a reviewer can act on and one they ignore. The tenant's unmapped sheet
+    is exactly the right corpus and it's already in the bucket by convention, so
+    use it rather than making the analyst supply one.
+    """
+    try:
+        from google.cloud import storage
+
+        from .config import get_config
+        cfg = get_config()
+        uri = f"unmapped/{tenant}_unmapped.xlsx"
+        blob = storage.Client(project=cfg.project).bucket(cfg.data_bucket).blob(uri)
+        if blob.exists():
+            return f"gs://{cfg.data_bucket}/{uri}"
+        print(f"  (no backtest corpus at gs://{cfg.data_bucket}/{uri} — "
+              f"report will have no fire counts)")
+    except Exception as e:      # never let a missing corpus fail the compile
+        print(f"  (backtest discovery skipped: {e})")
+    return None
+
+
 def run_compile(doc: str, tenant: str, *, apply: bool = False, force: bool = False,
                 cloud: bool = False, backtest_path: str | None = None,
                 model_name: str | None = None) -> str:
@@ -1069,6 +1094,11 @@ def run_compile(doc: str, tenant: str, *, apply: bool = False, force: bool = Fal
     exact same path.
     """
     tenant = validate_tenant(tenant)
+    # In the triggered path nobody passes --backtest, so fall back to the tenant's
+    # own sheet in the bucket. A report with no fire counts can't tell a reviewer
+    # whether a rule is dead or over-broad, which is most of what they need.
+    if backtest_path is None and cloud:
+        backtest_path = discover_backtest(tenant)
     data, rep, fires = compile_doc(doc, tenant, model_name=model_name,
                                    backtest_path=backtest_path)
     docname = os.path.basename(doc)
