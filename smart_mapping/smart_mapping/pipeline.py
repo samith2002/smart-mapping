@@ -205,3 +205,30 @@ def format_result(m: MappingResult, *, verbose: bool = False) -> str:
             lines.append(f"    {e.weighted_score:.2f}  [{e.standalone}] {e.source_code:14s} → {e.rtx_code}  {e.source_description[:40]}")
         lines.append(f"  Confidence components: {m.confidence_detail.components}")
     return "\n".join(lines)
+
+
+def format_trace(m: MappingResult) -> list[str]:
+    """Compact per-step reasoning trace for one mapped row (opt-in `--trace`).
+
+    Surfaces what each of the 8 steps produced. The data already lives on the
+    MappingResult; this just renders it as aligned lines under the summary line,
+    so analysts can see *how* the engine reached the code, not only the result.
+    """
+    ind = " " * 9  # align under the "[  i/n] " summary prefix
+    cands = " · ".join(f"{c.rtx_code}({c.score:.2f})" for c in m.rtx_candidates[:6])
+    more = " …" if len(m.rtx_candidates) > 6 else ""
+    rules = ", ".join(h.name for h in m.rule_hits) or "—"
+    comps = " ".join(f"{k}={v:.2f}" for k, v in m.confidence_detail.components.items())
+    lines = [
+        f"{ind}1 normalize : {m.normalized.normalized_text[:72]}",
+        f"{ind}2 kb rules  : {rules}",
+        f"{ind}3 category  : {m.category_pick.category} ({m.category_pick.confidence:.2f})",
+        f"{ind}4 retrieve  : {cands}{more}  | exemplars={len(m.exemplars)}",
+        f"{ind}5 rerank    : {m.rerank.rtx_code}  “{m.rerank.rationale[:80]}”",
+        f"{ind}6 jrp       : {m.jrp}",
+        f"{ind}7 confidence: {m.confidence:.2f}  [{comps}]  -> "
+        f"{'ESCALATE' if m.escalate else 'accept'}",
+    ]
+    if m.drift_alternative:
+        lines.append(f"{ind}  drift alt : {m.drift_alternative}")
+    return lines

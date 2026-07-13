@@ -22,6 +22,8 @@ class GcpConfig:
     input_bucket: str
     data_bucket: str
     output_bucket: str
+    output_prefix: str          # optional folder prefix for outputs (e.g. "output/"
+                                # in a single-bucket tenant layout); "" = bucket root
     gemini_model: str
     gemini_location: str         # Vertex endpoint for Gemini — "global" for
                                  # Gemini 3 (not yet on regional us-central1)
@@ -79,6 +81,7 @@ def get_config() -> GcpConfig:
         input_bucket=os.environ.get("GCS_INPUT_BUCKET", f"{project}-input"),
         data_bucket=os.environ.get("GCS_DATA_BUCKET", f"{project}-data"),
         output_bucket=os.environ.get("GCS_OUTPUT_BUCKET", f"{project}-output"),
+        output_prefix=os.environ.get("GCS_OUTPUT_PREFIX", ""),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3-flash-preview"),
         gemini_location=os.environ.get("GEMINI_LOCATION", "global"),
         embed_model=os.environ.get("VERTEX_EMBED_MODEL", "text-embedding-005"),

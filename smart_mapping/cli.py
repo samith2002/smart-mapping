@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from smart_mapping.pipeline import format_result, map_row
+from smart_mapping.pipeline import format_result, format_trace, map_row
 from smart_mapping.retrieve import get_retriever
 
 
@@ -164,6 +164,9 @@ def cmd_batch(args):
                 log(f"[{i:3d}/{len(rows)}] {code:20s} -> {m.rtx_code:18s} "
                     f"conf={m.confidence:.2f} {m.pattern}"
                     f"{' ESCALATE' if m.escalate else ''}")
+                if args.trace:
+                    for tl in format_trace(m):
+                        log(tl)
             except Exception as exc:
                 n_err += 1
                 err_row = {
@@ -207,7 +210,7 @@ def cmd_batch(args):
         cfg = get_config()
         source_uri = args.input if str(args.input).startswith("gs://") else ""
         if str(final_path).endswith(".xlsx"):
-            name = f"{stem}.mapped.xlsx"
+            name = f"{cfg.output_prefix}{stem}.mapped.xlsx"
             storage.Client(project=cfg.project).bucket(cfg.output_bucket).blob(name)\
                 .upload_from_filename(str(final_path), content_type=(
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -283,6 +286,9 @@ def main():
     b.add_argument("--cloud", action="store_true",
                    help="Read/write via GCS and append results to BigQuery "
                         "(input may be a gs:// URI)")
+    b.add_argument("--trace", action="store_true",
+                   help="Log each pipeline step (normalize→category→retrieve→"
+                        "rerank→jrp→confidence) per row, not just the result")
     b.add_argument("--run-id", default=None,
                    help="Identifier stamped on every BigQuery row for this run")
     b.set_defaults(func=cmd_batch)
