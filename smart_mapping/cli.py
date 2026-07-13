@@ -259,6 +259,19 @@ def cmd_batch(args):
     print(f"  errors: {n_err}")
 
 
+def cmd_compile(args):
+    """Compile an analyst rule-doc into tenant KB YAML.
+
+    Exposed here (not just as `python -m ...gcp.compile_rules`) so the deployed
+    container image — whose entrypoint is this CLI — can run the compiler as a
+    Cloud Run Job without a second image.
+    """
+    from smart_mapping.gcp.compile_rules import run_compile
+    run_compile(args.doc, args.tenant, apply=args.apply, force=args.force,
+                cloud=args.cloud, backtest_path=args.backtest_path,
+                model_name=args.model_name)
+
+
 def main():
     p = argparse.ArgumentParser(prog="smap")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -292,6 +305,22 @@ def main():
     b.add_argument("--run-id", default=None,
                    help="Identifier stamped on every BigQuery row for this run")
     b.set_defaults(func=cmd_batch)
+
+    c = sub.add_parser("compile", help="Compile an analyst rule-doc into tenant KB YAML")
+    c.add_argument("doc", help="Rule doc (.docx/.md/.txt), local path or gs:// URI")
+    c.add_argument("tenant", help="Standalone slug, e.g. schendel (need not exist yet)")
+    c.add_argument("--apply", action="store_true",
+                   help="Write to the LIVE KB instead of staging (refuses to clobber an "
+                        "existing KB unless --force). The autotrigger never passes this.")
+    c.add_argument("--force", action="store_true",
+                   help="With --apply, overwrite an existing KB (deletes its code pins)")
+    c.add_argument("--backtest", dest="backtest_path", default=None, metavar="codes.xlsx",
+                   help="Fire the compiled rules against this tenant's real service codes "
+                        "and report per-rule hit counts")
+    c.add_argument("--cloud", action="store_true", help="Read/write via GCS")
+    c.add_argument("--model", dest="model_name", default=None,
+                   help="Override the Gemini model id")
+    c.set_defaults(func=cmd_compile)
 
     args = p.parse_args()
     args.func(args)

@@ -69,6 +69,63 @@ def run_args(gcs_uri: str, standalone: str, run_id: str) -> list[str]:
     return ["batch", gcs_uri, "--standalone", standalone, "--cloud", "--run-id", run_id]
 
 
+# --------------------------------------------------------------------------
+# Rule-doc -> KB compiler (rules/<tenant>_rules.docx)
+# --------------------------------------------------------------------------
+# Mirrors compile_rules.TENANT_RE. Duplicated deliberately: the trigger is a
+# separate deployable and does not have the smart_mapping package installed.
+TENANT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+
+RULES_DOC_SUFFIXES = (".docx", ".md", ".txt")
+
+
+def is_rules_doc(name: str, *, prefix: str = "rules/",
+                 suffixes: tuple[str, ...] = RULES_DOC_SUFFIXES) -> bool:
+    """True if `name` is a rule doc we should compile."""
+    if not name:
+        return False
+    return name.startswith(prefix) and name.lower().endswith(suffixes)
+
+
+def tenant_from_doc(name: str) -> str:
+    """Derive the tenant from `rules/<tenant>_rules.docx` -> `<tenant>`.
+
+    The convention is STRICT (and mirrors `<standalone>_unmapped.xlsx` on the
+    mapping side) because — unlike the mapping trigger — we cannot sanity-check
+    the result against the existing `kb/` folders: the whole point of the
+    compiler is to build a KB for a standalone that doesn't have one yet. With
+    no safety net, an ambiguous filename would silently compile into the wrong
+    tenant, so anything not matching the convention returns "" and is SKIPPED.
+
+    `rules/schendel_rules.docx` -> `schendel`
+    `rules/Rules_S_OConnor.docx` -> `""`  (ambiguous: which token is the tenant?)
+    """
+    base = os.path.splitext(os.path.basename(name))[0].lower()
+    m = re.fullmatch(r"(.+?)[_-]rules?", base)
+    if not m:
+        return ""
+    slug = re.sub(r"[^a-z0-9_-]+", "-", m.group(1)).strip("-_")
+    return slug
+
+
+def resolve_tenant(name: str) -> str | None:
+    """Tenant slug for a rule doc, or None if the filename can't be trusted."""
+    t = tenant_from_doc(name)
+    if not t or not TENANT_RE.fullmatch(t):
+        return None
+    return t
+
+
+def compile_args(gcs_uri: str, tenant: str) -> list[str]:
+    """Container args for the compiler job.
+
+    Deliberately NEVER passes --apply: a doc landing in a bucket must not be able
+    to overwrite a live KB (which would delete its hand-authored code pins).
+    Output goes to kb_staging/<tenant>/; promotion is a manual human step.
+    """
+    return ["compile", gcs_uri, tenant, "--cloud"]
+
+
 def marker_path(name: str, generation, *, prefix: str = "_triggers/") -> str:
     """Object name of the idempotency marker for one (object, generation)."""
     return f"{prefix}{name}#{generation}"

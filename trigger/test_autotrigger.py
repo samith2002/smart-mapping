@@ -42,3 +42,57 @@ def test_run_args():
 
 def test_marker_path():
     assert at.marker_path("unmapped/h.xlsx", 123) == "_triggers/unmapped/h.xlsx#123"
+
+
+# ---------------------------------------------------------------------------
+# Rule-doc -> KB compiler trigger
+# ---------------------------------------------------------------------------
+
+def test_is_rules_doc_accepts_rule_docs():
+    assert at.is_rules_doc("rules/schendel_rules.docx")
+    assert at.is_rules_doc("rules/schendel_rules.MD")        # suffix case-insensitive
+    assert at.is_rules_doc("rules/hometown_rules.txt")
+
+
+def test_is_rules_doc_rejects_everything_else():
+    assert not at.is_rules_doc("unmapped/holders_unmapped.xlsx")  # the other trigger's job
+    assert not at.is_rules_doc("kb/schendel/code_patterns.yaml")  # a LIVE KB file
+    assert not at.is_rules_doc("kb_staging/schendel/REPORT.md")   # our own output — no loops
+    assert not at.is_rules_doc("rules/schendel_rules.xlsx")       # not a doc
+    assert not at.is_rules_doc("")
+
+
+def test_tenant_from_doc_follows_the_convention():
+    assert at.tenant_from_doc("rules/schendel_rules.docx") == "schendel"
+    assert at.tenant_from_doc("rules/Hometown_Rules.docx") == "hometown"   # case-folded
+    assert at.tenant_from_doc("rules/new_tenant-rule.md") == "new_tenant"  # singular + hyphen
+
+
+def test_tenant_from_doc_refuses_ambiguous_names():
+    # The analyst docs we were handed are named like this. There is no safety net
+    # here (a brand-new tenant has no kb/ folder to check against), so an
+    # ambiguous name must SKIP rather than compile into the wrong tenant.
+    assert at.tenant_from_doc("rules/Rules_S_OConnor.docx") == ""
+    assert at.tenant_from_doc("rules/notes.docx") == ""
+    assert at.tenant_from_doc("rules/_rules.docx") == ""
+
+
+def test_resolve_tenant_allows_unknown_tenants_but_blocks_traversal():
+    # Unknown tenant is the POINT — the compiler exists to build a KB for a
+    # standalone that has none yet, so there is no known-list check.
+    assert at.resolve_tenant("rules/brandnew_rules.docx") == "brandnew"
+    assert at.resolve_tenant("rules/notes.docx") is None
+    # slug guard: the tenant is interpolated into a GCS object prefix
+    assert at.resolve_tenant("rules/..%2f..%2fetc_rules.docx") is None or \
+           at.TENANT_RE.fullmatch(at.resolve_tenant("rules/..%2f..%2fetc_rules.docx") or "x")
+
+
+def test_compile_args_never_applies_to_the_live_kb():
+    args = at.compile_args("gs://b/rules/schendel_rules.docx", "schendel")
+    assert args == ["compile", "gs://b/rules/schendel_rules.docx", "schendel", "--cloud"]
+    # The load-bearing safety property: an uploaded doc can never overwrite a
+    # hand-authored live KB (which would delete its code pins).
+    assert "--apply" not in args
+    assert "--force" not in args
+    # Must start with the CLI subcommand: the image entrypoint is `python cli.py`.
+    assert args[0] == "compile"

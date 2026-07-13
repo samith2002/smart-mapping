@@ -72,6 +72,25 @@ VALID_JRP = {"R", "J", "P", "D", "F"}
 # retrieve.py — a non-catalog value there is silently dead).
 PG_LABEL_ALLOWLIST = {"Subterranean"}
 
+# A tenant name is a bare slug. Deliberately does NOT check that kb/<tenant>/
+# already exists: the compiler's whole purpose is to build a KB for a standalone
+# that has none yet, so requiring an existing folder (as the mapping autotrigger
+# does) would reject exactly the case this is for. The check that matters here
+# is that the name can't escape its directory — it is interpolated straight into
+# a filesystem path and a GCS object prefix.
+TENANT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+
+
+def validate_tenant(tenant: str) -> str:
+    """Return the normalized tenant slug, or raise if it isn't a safe one."""
+    t = (tenant or "").strip().lower()
+    if not TENANT_RE.fullmatch(t):
+        raise SystemExit(
+            f"invalid tenant {tenant!r}: expected a slug like 'schendel' "
+            f"(lowercase letters/digits, then [a-z0-9_-], max 40 chars). "
+            f"Path separators and '..' are rejected.")
+    return t
+
 
 # ===========================================================================
 # Doc reading (lightweight; no python-docx dependency)
@@ -901,24 +920,106 @@ def emit_yaml(data: dict, rep: ValidationReport, fires: dict[str, int],
     return files
 
 
+def emit_report(data: dict, rep: ValidationReport, fires: dict[str, int],
+                docname: str, tenant: str) -> str:
+    """A human-readable review sheet for the staged KB.
+
+    The reviewer decides whether to promote staging -> live. Without this they'd
+    have to read Cloud Run logs to find out what was flagged, which in practice
+    means they don't read it at all.
+    """
+    rules = _all_rules(data)
+    n_pat = len(data.get("patterns") or [])
+    n_def = len(data.get("defaults") or [])
+    n_gl = len(data.get("glossary") or [])
+
+    L = [
+        f"# Compiled KB review — {tenant}",
+        "",
+        f"Source doc: `{docname}`",
+        "",
+        "**Advisory-grade.** These rules carry no RTX code pins — the doc contains no",
+        "codes, so a pin would be a guess, and a wrong pin overrides retrieval AND the",
+        "LLM. Rules narrow to a family (`pin_pg`) and billing class (`pin_jrp`); the",
+        "engine still resolves the exact code.",
+        "",
+        "| | |",
+        "|---|---|",
+        f"| Patterns | {n_pat} |",
+        f"| Defaults | {n_def} |",
+        f"| Glossary | {n_gl} |",
+        f"| Rules flagged for review | **{rep.flagged}** |",
+        f"| Coverage / doc issues | **{len(rep.file_level)}** |",
+        "",
+    ]
+
+    if rep.file_level:
+        L += ["## Coverage / doc issues", "",
+              "These mean the compiler and the doc disagree about what's in the doc — "
+              "read before trusting the rule count.", ""]
+        L += [f"- {m}" for m in rep.file_level] + [""]
+
+    if rep.per_rule:
+        L += ["## Flagged rules", "",
+              "Each of these compiled, but something about it is suspect. Fix or delete "
+              "before promoting.", ""]
+        for name, msgs in rep.per_rule.items():
+            L.append(f"**`{name}`**")
+            L += [f"  - {m}" for m in msgs]
+            L.append("")
+
+    if fires:
+        dead = [r.get("name") for r in rules if fires.get(r.get("name", ""), 0) == 0]
+        L += ["## Backtest — how often each rule actually fires", "",
+              "Fired against the tenant's real service codes. A rule firing on 0 rows is "
+              "dead weight; one firing on a large share of the sheet is probably too broad "
+              "and will bulldoze rows retrieval would have gotten right.", "",
+              "| Rule | Rows fired |", "|---|---|"]
+        for r in sorted(rules, key=lambda x: -fires.get(x.get("name", ""), 0)):
+            nm = r.get("name", "unnamed")
+            L.append(f"| `{nm}` | {fires.get(nm, 0)} |")
+        L.append("")
+        if dead:
+            L += [f"> **{len(dead)} rule(s) never fire:** " +
+                  ", ".join(f"`{d}`" for d in dead) +
+                  " — either the matcher is wrong or the doc describes codes this "
+                  "standalone doesn't actually use.", ""]
+    else:
+        L += ["## Backtest", "",
+              "_Not run_ — pass `--backtest <codes.xlsx>` to see how often each rule fires "
+              "against the tenant's real service codes. Strongly recommended before promoting.",
+              ""]
+
+    L += ["## Promoting", "",
+          "Promotion is deliberate and manual — nothing here reaches a live KB on its own.",
+          "Review the YAML, then copy `kb_staging/<tenant>/` over `kb/<tenant>/`.", ""]
+    return "\n".join(L)
+
+
 # ===========================================================================
 # Write out (staging by default; --apply promotes; refuse to clobber a hand KB)
 # ===========================================================================
 
 def write_out(files: dict[str, str], tenant: str, *, apply: bool,
               force: bool, cloud: bool) -> str:
+    tenant = validate_tenant(tenant)
     if cloud:
         from google.cloud import storage
-        cfg_bucket = os.environ.get("DATA_BUCKET") or f"{os.environ.get('GCP_PROJECT', '')}-data"
+
+        from .config import get_config
+        # Use the SAME bucket the rest of the pipeline reads the KB from
+        # (GCS_DATA_BUCKET via config), not a bespoke DATA_BUCKET env var —
+        # otherwise --cloud silently writes to a different (or nonexistent) bucket.
+        cfg = get_config()
+        cfg_bucket = cfg.data_bucket
         sub = "kb" if apply else "kb_staging"
+        cl = storage.Client(project=cfg.project)
         if apply and not force:
-            cl = storage.Client()
             existing = list(cl.list_blobs(cfg_bucket, prefix=f"kb/{tenant}/", max_results=1))
             if existing:
                 raise SystemExit(
                     f"REFUSING --apply: gs://{cfg_bucket}/kb/{tenant}/ already exists "
                     f"(overwriting a hand-authored KB deletes its code pins). Use --force to override.")
-        cl = storage.Client()
         for fn, content in files.items():
             cl.bucket(cfg_bucket).blob(f"{sub}/{tenant}/{fn}").upload_from_string(content)
         return f"gs://{cfg_bucket}/{sub}/{tenant}/"
@@ -958,36 +1059,28 @@ def compile_doc(doc: str, tenant: str, *, model_name: str | None = None,
     return data, rep, fires
 
 
-def main() -> None:
-    args = sys.argv[1:]
-    apply = "--apply" in args
-    force = "--force" in args
-    cloud = "--cloud" in args
-    model_name = None
-    backtest_path = None
-    if "--model" in args:
-        model_name = args[args.index("--model") + 1]
-    if "--backtest" in args:
-        backtest_path = args[args.index("--backtest") + 1]
-    positional = []
-    skip = False
-    for i, a in enumerate(args):
-        if skip:
-            skip = False; continue
-        if a in ("--model", "--backtest"):
-            skip = True; continue
-        if a.startswith("--"):
-            continue
-        positional.append(a)
-    if len(positional) < 2:
-        print("usage: python -m smart_mapping.gcp.compile_rules <doc> <tenant> "
-              "[--apply] [--force] [--backtest codes.xlsx] [--cloud] [--model id]")
-        sys.exit(1)
-    doc, tenant = positional[0], positional[1]
+def run_compile(doc: str, tenant: str, *, apply: bool = False, force: bool = False,
+                cloud: bool = False, backtest_path: str | None = None,
+                model_name: str | None = None) -> str:
+    """doc -> validated KB YAML on disk/GCS. Returns the destination.
 
+    The single orchestration entry point, shared by `cli.py compile` and this
+    module's __main__, so the deployed Cloud Run Job and a local run take the
+    exact same path.
+    """
+    tenant = validate_tenant(tenant)
     data, rep, fires = compile_doc(doc, tenant, model_name=model_name,
                                    backtest_path=backtest_path)
-    files = emit_yaml(data, rep, fires, os.path.basename(doc))
+    docname = os.path.basename(doc)
+    files = emit_yaml(data, rep, fires, docname)
+    if not files:
+        raise SystemExit(
+            f"compiled nothing from {docname}: no patterns, defaults or glossary. "
+            f"Check the doc uses the expected section headings.")
+    # The review sheet is for whoever decides to promote, so it belongs with the
+    # staged copy — not inside a live KB directory.
+    if not apply:
+        files = {**files, "REPORT.md": emit_report(data, rep, fires, docname, tenant)}
     dest = write_out(files, tenant, apply=apply, force=force, cloud=cloud)
 
     n_pat = len(data.get("patterns") or [])
@@ -997,7 +1090,31 @@ def main() -> None:
           f"flagged={rep.flagged}  coverage_issues={len(rep.file_level)}")
     for m in rep.file_level:
         print(f"  ! {m}")
-    print(f"written to {dest}  ({'APPLIED to live KB' if apply else 'STAGED — review then --apply'})")
+    print(f"written to {dest}  "
+          f"({'APPLIED to live KB' if apply else 'STAGED — review REPORT.md, then promote'})")
+    return dest
+
+
+def main() -> None:
+    import argparse
+    p = argparse.ArgumentParser(
+        prog="compile_rules",
+        description="Compile an analyst rule-doc into tenant KB YAML (advisory-grade, no code pins).")
+    p.add_argument("doc", help="Rule doc (.docx/.md/.txt), local path or gs:// URI")
+    p.add_argument("tenant", help="Standalone slug, e.g. schendel (need not exist yet)")
+    p.add_argument("--apply", action="store_true",
+                   help="Write to the LIVE KB instead of staging (refuses to clobber "
+                        "an existing KB unless --force)")
+    p.add_argument("--force", action="store_true",
+                   help="With --apply, overwrite an existing KB (deletes its code pins)")
+    p.add_argument("--backtest", dest="backtest_path", default=None, metavar="codes.xlsx",
+                   help="Fire the compiled rules against this tenant's real service "
+                        "codes and report per-rule hit counts")
+    p.add_argument("--cloud", action="store_true", help="Read/write via GCS")
+    p.add_argument("--model", dest="model_name", default=None, help="Override the Gemini model id")
+    a = p.parse_args()
+    run_compile(a.doc, a.tenant, apply=a.apply, force=a.force, cloud=a.cloud,
+                backtest_path=a.backtest_path, model_name=a.model_name)
 
 
 if __name__ == "__main__":

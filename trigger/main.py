@@ -5,17 +5,20 @@
     filename selects the KB, so it must be present and recognized. All decision
     logic lives in `autotrigger.py` (pure + unit-tested); this handler only
     orchestrates: gate → resolve standalone → idempotency claim → launch.
-  * on_rules_doc / on_catalog_update: see their sections below.
+  * on_rules_doc: a `<tenant>_rules.docx` lands under `rules/` → compile it to
+    ADVISORY KB YAML and STAGE it under `kb_staging/<tenant>/`. Never touches a
+    live KB (no --apply); promotion is a deliberate human step.
+  * on_catalog_update: see its section below.
 """
 import os
-import re
 import uuid
 
 import functions_framework
 from google.cloud import run_v2, storage
 
-from autotrigger import (claim_once, is_target_object, known_standalones,
-                         launch_job, resolve_standalone, run_args)
+from autotrigger import (claim_once, compile_args, is_rules_doc, is_target_object,
+                         known_standalones, launch_job, resolve_standalone,
+                         resolve_tenant, run_args)
 
 PROJECT = os.environ["GCP_PROJECT"]
 REGION = os.environ.get("REGION", "us-central1")
@@ -54,35 +57,42 @@ def on_file(event):
           f"run_id={run_id} execution={exec_name}")
 
 
-# --- rule-doc -> KB compiler trigger (analyst-inbox/rules/*.docx) -----------
+# --- rule-doc -> KB compiler trigger (rules/<tenant>_rules.docx) ------------
+# An analyst drops a plain-English rules doc; we compile it to ADVISORY KB YAML
+# and STAGE it. It never reaches a live KB on its own — compile_args() withholds
+# --apply, and the compiler itself refuses to clobber an existing KB. Promotion
+# staging -> live is a deliberate human step.
 COMPILE_JOB = os.environ.get("COMPILE_JOB", "smart-mapping-compile-job")
+RULES_PREFIX = os.environ.get("RULES_PREFIX", "rules/")
 
-def _tenant_from_doc(name: str) -> str:
-    base = os.path.splitext(os.path.basename(name))[0].lower()
-    for t in ("rules", "rule", "_rules", "kb"):
-        base = base.replace(t, " ")
-    parts = re.sub(r"[^a-z0-9]+", " ", base).split()
-    return parts[0] if parts else "unknown"
 
 @functions_framework.cloud_event
 def on_rules_doc(event):
+    """Compile a newly-uploaded `rules/<tenant>_rules.docx` into staged KB YAML."""
     data = event.data or {}
-    bucket = data.get("bucket"); name = data.get("name", "")
-    low = name.lower()
-    if not low.startswith("rules/"):
-        print(f"SKIP (not rules/ prefix): {name}"); return
-    if not low.endswith((".docx", ".md", ".txt")):
-        print(f"SKIP (not a doc): {name}"); return
-    tenant = _tenant_from_doc(name)
+    bucket = data.get("bucket")
+    name = data.get("name", "")
+    generation = data.get("generation")
+
+    if not ENABLED:
+        print(f"SKIP (disabled): {name}"); return
+    if not is_rules_doc(name, prefix=RULES_PREFIX):
+        print(f"SKIP (not {RULES_PREFIX}*.docx|.md|.txt): {name}"); return
+
+    tenant = resolve_tenant(name)
+    if not tenant:
+        print(f"SKIP (cannot derive tenant — name must be "
+              f"{RULES_PREFIX}<tenant>_rules.docx, e.g. schendel_rules.docx): {name}"); return
+    # Compiling costs LLM calls, and Eventarc delivers at-least-once — without
+    # this claim a duplicate delivery would compile (and bill) the doc twice.
+    if not claim_once(_gcs, bucket, name, generation):
+        print(f"SKIP (duplicate Eventarc delivery): {name}#{generation}"); return
+
     gcs_uri = f"gs://{bucket}/{name}"
-    job_path = f"projects/{PROJECT}/locations/{REGION}/jobs/{COMPILE_JOB}"
-    overrides = run_v2.RunJobRequest.Overrides(
-        container_overrides=[run_v2.RunJobRequest.Overrides.ContainerOverride(
-            args=[gcs_uri, tenant, "--cloud"]   # staged to gs://…-data/kb_staging/<tenant>/
-        )]
-    )
-    op = _run.run_job(request=run_v2.RunJobRequest(name=job_path, overrides=overrides))
-    print(f"COMPILE {tenant} | doc={gcs_uri} execution={op.metadata.name if op.metadata else '?'}")
+    exec_name = launch_job(_run, PROJECT, REGION, COMPILE_JOB,
+                           compile_args(gcs_uri, tenant))
+    print(f"COMPILE {tenant} | doc={gcs_uri} execution={exec_name} "
+          f"| -> kb_staging/{tenant}/ (STAGED, not live)")
 
 
 # --- RTX master change -> refresh code_vectors embeddings -------------------
