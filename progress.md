@@ -142,6 +142,10 @@ python cli.py batch <path>.xlsx --standalone <name> --no-exemplars
                                                          # (their own answers are IN the exemplar corpus)
 python cli.py map --standalone X --code Y --desc Z -v    # single row with full trace
 python cli.py demo                                       # canonical demo rows
+python cli.py compile <doc>.docx <tenant>                # rule-doc -> STAGED KB yaml
+python cli.py compile <doc>.docx <tenant> --backtest codes.xlsx   # + per-rule fire counts
+python cli.py compile <doc>.docx <tenant> --apply        # promote to LIVE kb/ (refuses to
+                                                         # clobber an existing KB w/o --force)
 ```
 
 Batch reads `.xlsx` or `.csv` directly. Column aliases recognized: `service_code` / `source_code` / `code` / `Service Code` / `Service`. Class: `source_class` / `class` / `Class`. Output is auto-converted to `outputs/<name>.xlsx`; CSV exists only during the run for live `*.progress.log`.
@@ -207,11 +211,19 @@ acd3148  Emit 3-sheet analyst-review workbook as the batch deliverable
 ## Open questions / next moves discussed but not done
 
 - Promote Greg's K9, ESS family-collapse, or INM-prefix-flip patterns to universal? (Schendel and others may benefit but not verified.)
-- Build a Cooper KB (Cooper is 445 codes with no tenant KB; would mirror Greg's structure).
 - Add `outpost` to universal frequency exclude list to fix `z-OMS*` Greg edge case.
 - Rule miner — auto-propose pins from labeled mappings for analyst approval (discussed conceptually, not built).
-- Deploy the tenant triggers (autotrigger/catalog-trigger) — decide REQUIRE_AUTORUN deliberately (see memory `autotrigger-require-autorun-disabled`).
-- Modularity refactor (reviewer "Manju"): the 8-step engine + `map_row` are clean, but `cmd_batch` is a ~200-line monolith, `rerank` hard-wires its client (no injection seam), and there are **no tests**. ~2-4 days to extract `cmd_batch` helpers + add a `tests/` suite.
+- Deploy catalog-trigger + vectors-job (the unmapped + rules triggers ARE deployed).
+- **Analyst upload UX** — the compiler is live but not self-service: someone still has to put the
+  doc in the bucket with the right name. Google Form + Apps Script (or a Power App) → `rules/`.
+- **Promotion UX** — staging→live is a manual `gsutil cp`. Deliberate (it's the human gate), but a
+  `cli.py promote <tenant>` wrapper would make it less error-prone than hand-copying.
+- Align the mapping job to image v4 so there's one image tag in play, not two.
+- Modularity refactor (reviewer "Manju"): `cmd_batch` is still a ~200-line monolith and `rerank`
+  hard-wires its client (no injection seam). ("no tests" is now stale — there are 30: 18 compiler
+  + 12 trigger. `cmd_batch`/engine still untested.)
+- **DONE since this list was written**: Cooper KB (+ Hometown), rule-doc→KB compiler (built AND
+  deployed), autotrigger, compounding loop (analyst corrections → exemplars/KB rules).
 
 ## Models & SDK (current)
 
@@ -246,6 +258,73 @@ The old flat `mappings` table is **superseded** (still in the sandbox, no longer
   (latest results LEFT JOIN adjudications → engine answer overridden by human correction).
 - Append-only / never deduped — filter by latest `run_id` per standalone (or use the views).
 
+## Rule-doc → KB compiler (`gcp/compile_rules.py`) — LIVE in tenant 2026-07-13
+
+Analyst writes rules in plain English → compiled to **advisory-grade** tenant KB YAML, **staged**.
+
+**Division of labour: the LLM translates, deterministic code verifies.** Neither is trusted alone.
+
+```
+read_doc (.docx/.md/gs://)
+  → count_expected      # coverage ORACLE — counts what the doc contains, per section
+  → compile_with_gemini # ONE call. Prompt-described JSON + Pydantic parse.
+  → normalize_compiled  # snake_case, de-hyphenate, strip empties
+  → validate            # FAIL-CLOSED: PGs must exist in the live catalog, predicates
+                        #   well-formed, no contradictions. Suspect => FLAGGED, not dropped.
+  → backtest            # actually FIRE the rules against the tenant's real codes
+  → emit_yaml           # house style, round-trip asserted
+  → write_out           # kb_staging/<tenant>/ (never live unless --apply)
+```
+
+**Why NO code pins** (the load-bearing design decision). The doc contains no RTX codes — it
+describes services in prose ("OnGuard is our termite bait line"). Asking the LLM for a code would
+get a plausible *hallucinated* one, and **a wrong pin is the worst failure mode we have**: it's
+deterministic and it overrides retrieval AND the LLM (cf. the `tqa_onetime` over-broad-pin lesson).
+Code pins in the hand-authored KBs are legitimate only because they came from **ground-truth
+mining** (a human-mapped sheet where the answer is *visible*). A doc gives no such evidence.
+So `_build_compiled_model` has **no `pin_rtx_code` field at all** — the compiler *structurally
+cannot* emit one. It emits `matches` / `pin_pg` / `pin_jrp` / `prefer_rtx_with_keyword` / glossary.
+That IS the pipeline contract: **Rules ADVISE → Retrieval supplies options → LLM decides.**
+
+**Gotchas already paid for:**
+- `response_schema` **HANGS** gemini-3-flash-preview (multi-minute, not a clean 400) once the
+  nested Rule/Matches/SubRule tree + a 28-value PG enum are involved. Use `response_mime_type=json`
+  + prompt-described shape + Pydantic parse. `pin_pg` is `str`, not an enum, for the same reason.
+- The **coverage oracle earns its keep**: on the live Schendel run Gemini silently dropped 2
+  glossary bullets. Caught and flagged. Without it they'd vanish and nobody would know.
+- The **backtest earns its keep**: found 5 Schendel rules that parse fine but fire on 0 of its 224
+  codes. "Valid YAML" ≠ "does anything".
+- `validate_tenant()` deliberately **allows unknown tenants** (the whole point is building a KB for
+  a standalone that has none). It only guards the slug — it's interpolated into a path + GCS prefix.
+
+### Deployment (bucket-drop → auto-compile → staged)
+
+```
+analyst drops gs://smart-mapping-engine/rules/<tenant>_rules.docx
+   → Eventarc object.finalized
+   → fn smart-mapping-rules-trigger (entry on_rules_doc)   # gate + claim + launch (thin)
+   → Cloud Run Job smart-mapping-compile-job (image v4, `cli.py compile … --cloud`)
+   → gs://…/kb_staging/<tenant>/{*.yaml, REPORT.md}
+   → [MANUAL] human reviews REPORT.md, then promotes to kb/<tenant>/
+```
+
+- **Same image as the mapping job** — the compiler needs `data` (catalog), `kb` (to fire rules in
+  backtest), `config`, `storage_io`. It is NOT a standalone file. Hence `cli.py compile`: one image,
+  one more subcommand, no second dependency set to maintain.
+- **Safety, enforced twice**: the trigger's `compile_args()` never passes `--apply`, AND `write_out`
+  refuses to clobber an existing KB without `--force`. **Verified**: compiled against live Schendel
+  (48 code pins) + O'Connor — both KBs came through byte-identical (same md5 *and* generation).
+- **`--max-retries 0`** on the job: a retry would re-run the LLM and bill the same doc twice.
+- **Idempotent claim** (`_triggers/rules/<obj>#<gen>`) — Eventarc is at-least-once; without it a
+  duplicate delivery double-compiles and double-bills.
+- **Filename convention is STRICT** (`<tenant>_rules.docx`). The mapping trigger can validate a
+  derived name against existing `kb/` folders; this one **cannot** (new tenant has none), so an
+  ambiguous name is SKIPPED rather than compiled into the wrong tenant. `Rules_S_OConnor.docx`
+  (how the analyst docs are actually named) is **rejected** — rename on upload.
+- Backtest auto-discovers `unmapped/<tenant>_unmapped.xlsx`; missing corpus fails soft.
+- **Promotion is manual, by design** — the human gate that keeps a bad LLM-proposed rule out of a
+  live KB. Not automated on purpose.
+
 ## Client tenant deployment (`bidata-sharedus-dev`) — LIVE
 
 Deployed + smoke-tested 2026-06-30. **It is a shared client prod-ish project** — see the memory
@@ -257,13 +336,37 @@ note `client-tenant-working-rules` (stay in scope, no destructive ops, every op 
   `us-central1-docker.pkg.dev/bidata-sharedus-dev/cloud-run-source-deploy/smart-mapping-pipeline:vN`
   (we build locally + push — our account has AR push; we do NOT have `actAs` on the default build SAs,
   so `--source` deploy is avoided). 1 CPU / 2Gi / task-timeout 3600 / max-retries 0.
-- **Single bucket** `gs://smart-mapping-engine` with folders: `kb/<standalone>/`, `input/`
-  (RTX catalog + prod_mappings), `unmapped/` (files to map), `output/` (results). All three
-  `GCS_*_BUCKET` env vars point at it; `GCS_OUTPUT_PREFIX=output/` (new config field).
+- **Single bucket** `gs://smart-mapping-engine` with folders: `kb/<standalone>/` (LIVE KBs),
+  `kb_staging/<tenant>/` (compiler output, awaiting human promotion), `input/` (RTX catalog +
+  prod_mappings + reviewed_mappings), `unmapped/` (files to map), `rules/` (analyst rule-docs to
+  compile), `output/` (results), `_triggers/` (idempotency markers). All three `GCS_*_BUCKET` env
+  vars point at it; `GCS_OUTPUT_PREFIX=output/`.
 - **BigQuery** `bidata-sharedus-dev.smart_mapping` (US) — same 4-table + 2-view schema; `code_vectors`
   loaded (885, verified identical to sandbox).
-- **Not yet deployed**: triggers (autotrigger/catalog-trigger), vectors-job. Run the Job manually:
-  upload to `unmapped/`, `gcloud run jobs execute smart-mapping-job --args="batch,gs://.../unmapped/X.xlsx,--standalone,<t>,--cloud,--run-id,<id>"`.
+
+**Deployed inventory (as of 2026-07-13):**
+
+| Resource | What |
+|---|---|
+| Job `smart-mapping-job` | mapping pipeline, image **v3** |
+| Job `smart-mapping-compile-job` | rule-doc compiler, image **v4**, timeout 900, **max-retries 0** |
+| Fn `smart-mapping-autotrigger` | entry `on_file` — `unmapped/*.xlsx` → mapping job |
+| Fn `smart-mapping-rules-trigger` | entry `on_rules_doc` — `rules/*_rules.docx` → compile job |
+| Image tags | `v1 v2 v3 v4` (v4 = v3 + `compile` subcommand; a strict superset) |
+
+- Both functions run as `atlasdq-datacolor` and receive **every** `object.finalized` event on the
+  bucket, each gating on its own prefix. Verified isolated: dropping a `.docx` fires the compiler
+  and does **not** launch a mapping run.
+- `run.jobs.run` is granted at **project level or above** (job-level IAM policies are empty, yet the
+  triggers launch jobs fine) — so a *new* job needs **no new binding**. We cannot read/set project
+  IAM ourselves (`getIamPolicy` denied), so this was confirmed empirically.
+- Jobs are independent: mapping and compile can run concurrently; they share the image, bucket and
+  SA but write to different prefixes (`output/`+BQ vs `kb_staging/`).
+- **Mapping job intentionally left on v3** — v4 only adds `compile`, so re-pointing it buys nothing
+  today. Worth aligning both to one tag later so there's a single image to reason about.
+- Unrelated job `gx-validation` exists in the tenant — **out of scope, do not touch.**
+- Manual run still works: `gcloud run jobs execute smart-mapping-job --args="batch,gs://.../unmapped/X.xlsx,--standalone,<t>,--cloud,--run-id,<id>"`.
+- **Not yet deployed**: catalog-trigger, vectors-job.
 - **Access still missing** (for full self-service): Artifact Registry repo-create (use existing
   repo), Cloud Scheduler (planned sync), `serviceusage.services.use` (so Python ADC sets a quota
   project — we sidestep via access-token + `bq` CLI for one-offs).
