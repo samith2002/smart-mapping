@@ -210,12 +210,23 @@ def cmd_batch(args):
         cfg = get_config()
         source_uri = args.input if str(args.input).startswith("gs://") else ""
         if str(final_path).endswith(".xlsx"):
+            XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            bucket = storage.Client(project=cfg.project).bucket(cfg.output_bucket)
+
+            # The friendly name is derived from the INPUT filename, so re-running a
+            # standalone overwrites its previous deliverable — and with bucket
+            # versioning off, that copy is simply gone. (Re-running assured did
+            # exactly this.) Keep writing the friendly name so nothing downstream
+            # breaks, but ALSO archive an immutable copy keyed by run_id, matching
+            # how BigQuery already keys the audit rows.
             name = f"{cfg.output_prefix}{stem}.mapped.xlsx"
-            storage.Client(project=cfg.project).bucket(cfg.output_bucket).blob(name)\
-                .upload_from_filename(str(final_path), content_type=(
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+            bucket.blob(name).upload_from_filename(str(final_path), content_type=XLSX)
             gcs_uri = f"gs://{cfg.output_bucket}/{name}"
-            log(f"GCS OUTPUT | {gcs_uri}")
+            log(f"GCS OUTPUT | {gcs_uri}  (latest)")
+
+            archive = f"{cfg.output_prefix}runs/{run_id}.mapped.xlsx"
+            bucket.blob(archive).upload_from_filename(str(final_path), content_type=XLSX)
+            log(f"GCS ARCHIVE | gs://{cfg.output_bucket}/{archive}  (immutable, per run_id)")
             final_path = gcs_uri
 
         # Row-level results.
