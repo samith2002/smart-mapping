@@ -201,14 +201,43 @@ How to combine these signals (in priority order):
 Pick the best RTX code and return the JSON object specified."""
 
 
-_JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
-
-
 def _parse_json(text: str) -> dict:
-    m = _JSON_RE.search(text)
-    if not m:
-        raise ValueError(f"No JSON found in response: {text[:200]}")
-    return json.loads(m.group(0))
+    """Pull the answer object out of the model's reply.
+
+    The model does NOT reliably return exactly one bare object, even with
+    response_mime_type=json: it can wrap the reply in a ```json fence, or emit a
+    second object after the first. The old matcher was a GREEDY `\\{.*\\}`, which
+    spans the first `{` to the LAST `}` — so on two objects it handed json.loads
+    both at once and died with "Extra data: line N". That silently errored
+    **20 of 81 rows** on the assured-run1-cold tenant run (every other row cost a
+    full LLM call and was then thrown away).
+
+    So decode objects one at a time and take the first that actually carries an
+    answer, rather than assuming the reply is well-formed.
+    """
+    s = text.strip()
+    if s.startswith("```"):                       # ```json … ```
+        s = re.sub(r"^```[a-zA-Z]*\s*", "", s)
+        s = re.sub(r"\s*```\s*$", "", s)
+
+    dec = json.JSONDecoder()
+    first: dict | None = None
+    i = s.find("{")
+    while i != -1:
+        try:
+            obj, end = dec.raw_decode(s, i)       # parses ONE value, ignores the rest
+        except ValueError:
+            break
+        if isinstance(obj, dict):
+            if "rtx_code" in obj:                 # the answer — done
+                return obj
+            if first is None:
+                first = obj
+        i = s.find("{", max(end, i + 1))
+
+    if first is not None:                         # no rtx_code anywhere; let the
+        return first                              # caller's .get() defaults apply
+    raise ValueError(f"No JSON object found in response: {text[:200]}")
 
 
 def rerank(
