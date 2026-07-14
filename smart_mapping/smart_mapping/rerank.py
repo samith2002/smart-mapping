@@ -229,7 +229,15 @@ def _parse_json(text: str) -> dict:
         except ValueError:
             break
         if isinstance(obj, dict):
-            if "rtx_code" in obj:                 # the answer — done
+            if "rtx_code" in obj:
+                # We recovered, but say so: we never captured WHY the model emits
+                # a malformed reply (the raw text was lost on the rows that
+                # errored). Surfacing it means the next run answers the question
+                # instead of us guessing.
+                if s[end:].strip():
+                    print(f"  NOTE: model reply had trailing content after the "
+                          f"answer ({len(s) - end} chars) — recovered. "
+                          f"Trailing starts: {s[end:].strip()[:120]!r}")
                 return obj
             if first is None:
                 first = obj
