@@ -51,7 +51,7 @@ patterns:
     matches:
       desc_contains_all: [onguard, termite]
     pin_rtx_code: "TERM-2-6-206"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: R
 
   - name: cooper_exclusion
@@ -61,7 +61,7 @@ patterns:
       desc_contains: exclusion
       and_exclude_if_desc_contains: [maintenance]
     pin_rtx_code: "PEST-1-4-3"
-    pin_pg: "Exclusion"
+    pin_pg: "Wildlife"
 
   - name: cooper_exclusion_maintenance
     description: >

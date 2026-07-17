@@ -195,19 +195,19 @@ patterns:
     matches:
       source_code_prefix: "SWAT"
       and_desc_contains_any: ["turf pest", "pest control"]
-    pin_pg: "Lawn Care"
+    pin_pg: "Lawn & Irrigation"
   - name: swat_weed
     matches:
       source_code_prefix: "SWAT"
       and_desc_contains: "weed"
     prefer_rtx_with_keyword: ["weed"]
-    pin_pg: "Lawn Care"
+    pin_pg: "Lawn & Irrigation"
   - name: swat_fertilization
     matches:
       source_code_prefix: "SWAT"
       and_desc_contains: "fertilization"
     prefer_rtx_with_keyword: ["fertiliz"]
-    pin_pg: "Lawn Care"
+    pin_pg: "Lawn & Irrigation"
 
   # =====================================================================
   # Bundles / programs that collapse to one code regardless of tier.
@@ -224,7 +224,7 @@ patterns:
     matches:
       source_code_prefix: "EF"
     pin_rtx_code: "AIR-13-9-1"
-    pin_pg: "Hygiene"
+    pin_pg: "Hygiene & Odor"
     pin_jrp: P
   - name: premium_pest
     description: "Premium Plus general programs -> PREMIUM PEST (Specialty Pest Maintenance)."
@@ -243,7 +243,7 @@ patterns:
       source_code_prefix: "DSFT"
       and_desc_contains: "disinfecting"
     prefer_rtx_with_keyword: ["disinf"]
-    pin_pg: "Hygiene"
+    pin_pg: "Hygiene & Odor"
 
   # =====================================================================
   # T — general termite family (prefix "T " with a space; distinct from TT
@@ -292,7 +292,7 @@ patterns:
     matches:
       source_code_regex: "INSP SC"
     pin_rtx_code: "TERM-2-2-41"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: R
     confidence_boost: +0.20
   - name: t_sentricon_inspection
@@ -311,7 +311,7 @@ patterns:
     matches:
       source_code_regex: "INSP CB"
     pin_rtx_code: "TERM-2-98-93"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: J
     confidence_boost: +0.20
   - name: t_liquid_inspection
@@ -320,7 +320,7 @@ patterns:
       Residential TERM-2-98-26. Analyst correction: was lumped into TERM-2-98-26.
     matches:
       source_code_regex: "LQ INSP"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     confidence_boost: +0.20
     sub_rules:
       - if_desc_contains: "commercial"

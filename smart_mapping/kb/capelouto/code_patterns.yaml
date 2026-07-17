@@ -50,7 +50,7 @@ patterns:
   # 3. TICK family — ticks are grouped with mosquitoes in RTX (Mosquito & Tick),
   #    even when the source wording says "Lawn Service". Steer off Lawn.
   - name: tick_is_mosquito_tick
-    description: "Tick services file under Mosquito & Tick, not Lawn Care."
+    description: "Tick services file under Mosquito & Tick, not Lawn & Irrigation."
     matches:
       desc_contains: "tick"
     boost_pg_priority: ["Mosquito&Tick"]

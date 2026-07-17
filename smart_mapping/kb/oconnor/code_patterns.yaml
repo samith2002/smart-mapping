@@ -15,7 +15,7 @@ patterns:
     matches:
       desc_contains_all: ["onguard", "renewal"]
     pin_rtx_code: "TERM-2-3-1"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: R
 
   - name: onguard_termite
@@ -26,7 +26,7 @@ patterns:
       desc_contains: "onguard"
       exclude_if_desc_contains: ["renewal"]
     pin_rtx_code: "TERM-2-6-207"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: R
 
   # ---------------------------------------------------------------------

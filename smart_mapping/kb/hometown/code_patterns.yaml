@@ -97,7 +97,7 @@ patterns:
     matches:
       desc_contains_any: ["pre-treat", "pretreat"]
     pin_rtx_code: "TERM-SUB"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: J
 
   - name: subterranean_retreatment
@@ -108,7 +108,7 @@ patterns:
       desc_contains: "subterranean"
       and_desc_contains_any: ["re-treatment", "retreatment"]   # NOT "re-treat" (substring of pre-treat)
     pin_rtx_code: "TERM-2-2-47"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: R
 
   - name: subterranean_treatment
@@ -120,7 +120,7 @@ patterns:
       and_desc_contains: "treatment"
       and_exclude_if_desc_contains: ["re-treatment", "re-treat", "pre-treat", "renewal"]
     pin_rtx_code: "TERM-2-5-13"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: J
 
   - name: subterranean_formosan_renewal
@@ -131,7 +131,7 @@ patterns:
       desc_contains_any: ["subterranean", "formosan"]
       and_desc_contains: "renewal"
     pin_rtx_code: "TERM-2-3-1"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: R
 
   - name: sentricon_install
@@ -141,7 +141,7 @@ patterns:
       desc_contains: "sentricon"
       and_desc_contains: "install"
     pin_rtx_code: "SENT INSTALL"
-    pin_pg: "Eastern Sub"
+    pin_pg: "Subterranean"
     pin_jrp: J
 
   - name: sentricon_renewal
@@ -215,7 +215,7 @@ patterns:
       and_desc_contains: "pest"
       and_exclude_if_desc_contains: ["plan", "grub", "perimeter"]
     pin_rtx_code: "LAWN-31-5-955"
-    pin_pg: "Lawn Care"
+    pin_pg: "Lawn & Irrigation"
     pin_jrp: R
 
   # =====================================================================
@@ -230,7 +230,7 @@ patterns:
       desc_contains: "lawn"
       and_desc_contains: "fert"
     pin_rtx_code: "C FERTILIZER"
-    pin_pg: "Lawn Care"
+    pin_pg: "Lawn & Irrigation"
     pin_jrp: R
 
   - name: palm_fertilization
@@ -241,7 +241,7 @@ patterns:
       and_desc_contains: "fert"
       and_exclude_if_desc_contains: ["lawn", "shrub"]
     pin_rtx_code: "TREE-32-5-2"
-    pin_pg: "Lawn Care"
+    pin_pg: "Lawn & Irrigation"
     pin_jrp: R
 
   - name: shrub_fertilization
@@ -253,7 +253,7 @@ patterns:
       and_desc_contains: "fert"
       and_exclude_if_desc_contains: ["lawn", "palm"]
     pin_rtx_code: "TREE-32-4-120"
-    pin_pg: "Lawn Care"
+    pin_pg: "Lawn & Irrigation"
     pin_jrp: R
 
   # =====================================================================
