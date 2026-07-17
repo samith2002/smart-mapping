@@ -1,0 +1,15 @@
+# Assured-specific glossary additions (layered on top of the universal glossary).
+# Expands Assured shorthand so rules and retrieval see the full terms.
+# Only shorthand actually present in Assured's 81 codes.
+
+abbreviations:
+  bb: "bed bug"
+  sp: "special service"
+  ilt: "insect light trap"
+  slf: "spotted lantern fly"
+  k9: "canine bed bug detection"
+  gpc: "general pest control"
+  qa: "quality assurance"
+  fs: "food safety"
+  copesan: "copesan partner network service"
+  cryo: "cryonite freezing treatment"

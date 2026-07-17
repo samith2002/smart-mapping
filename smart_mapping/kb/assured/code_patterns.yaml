@@ -1,0 +1,235 @@
+# Assured-specific source-code patterns.
+# Mined from the human-filled AssuredServiceCode_RNAPPSC ground truth (81 codes).
+#
+# Only clear, repeatable conventions with 1+ corroborating example are encoded.
+# The sheet is NOT signed off (38% of rows carry a human question-mark, 7 are
+# blank), so per project rule we do NOT pin a defensible alternative just to
+# match an unverified sheet. The following are deliberately left to retrieval +
+# the LLM, and should go to the analyst instead of into a rule:
+#
+#   - SPSILVER (silverfish) -> VMS-41-2-820 "AQUATIC WEED CONTROL". Silverfish
+#     is not an aquatic weed; this looks like a human slip.
+#   - SPTERMITE (termite control) -> PEST-1-98-1 "QUALITY ASSURANCE INSPECTION".
+#     The engine's TERM-2-98-95 (termite retreat) is the more defensible read.
+#   - SPMOTH -> TREE-32-3-750 (TREE SHRUB MOTHS) and SPWILD -> TREE-32-4-5 (DEER
+#     REPELLANT): only right if Assured actually does tree/deer work. Too big a
+#     leap from a bare "Special Service Moth / Wildlife".
+#   - SPDRAIN (drain CLEANING) -> TERM-2-4-5 "DRAIN INSTALLATION".
+#   - SPBEETLE (generic beetle) -> TERM-2-2-10 "WOOD BEETLE TARP FUMIGATION".
+#   - SPANT -> PEST-1-6-45 (CARPENTER ANT); the description never says carpenter.
+#   - ICFSC (FUEL surcharge) -> PEST-1-98-10 "TRIP CHARGE", when the catalog has
+#     a literal FUEL SURCHARGE code that the engine already picks.
+#   - CCIC -> PEST-1-5-1 (corrective) even though Assured's own Class column
+#     says RECURRING — the human contradicts the source data here.
+#
+# Suggestions act as retrieval boosts + LLM hints; the engine still resolves.
+
+patterns:
+
+  # =====================================================================
+  # "Special Service <pest>" is Assured's biggest family (25 codes). The
+  # convention: use the pest-specific RTX code where one exists, otherwise
+  # fall back to PEST-1-5-15 (Specialty Pest). The engine kept guessing
+  # PEST-1-5-1 (General Pest) for the fallback, so this is the rule that
+  # earns its keep. Note PEST-1-5-15 is named "CORRECTIVE" but its catalog
+  # class is 395R -> J/R/P is R, NOT J. Pinning J here breaks 5 rows.
+  # =====================================================================
+  - name: special_service_specialty_pest
+    description: >
+      "Special Service <pest>" with no dedicated RTX code -> PEST-1-5-15
+      (Specialty Pest). Evidence: SPCLOVER, SPFLEA, SPOCCAS, SPSTING, SPVENT
+      all -> PEST-1-5-15.
+    matches:
+      source_code_prefix: "SP"
+      and_desc_contains_any: ["flea", "occasional", "stinging", "biting",
+                              "clover mite", "vent line"]
+    pin_rtx_code: "PEST-1-5-15"
+    pin_pg: "Specialty Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: equipment_sale_is_merchandise
+    description: >
+      An equipment SALE is merchandise, not a service. Evidence: SPEQUIP
+      "Special Service Equipment Sale" -> PEST-1-9-1 (PEST CONTROL -
+      MERCHANDISE). The engine read it as a general-pest service.
+    matches:
+      desc_contains: "equipment sale"
+    pin_rtx_code: "PEST-1-9-1"
+    pin_pg: "General Pest"
+    pin_jrp: P
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # FLY — Assured maps generic fly work to the general flying-insect code,
+  # not to a fly sub-type. Guarded against the sub-types that DO have their
+  # own codes (cluster / small / drain / lanternfly / seasonal).
+  # =====================================================================
+  - name: general_fly_control
+    description: >
+      Generic fly / flying-insect work -> PEST-1-3-67 (FLY CONTROL GENERAL
+      FLYING INSECT). Evidence: RFIMP "Flying Insect Management Program" and
+      SPFLY "Special Service Fly Control" both -> PEST-1-3-67. The engine
+      picked the cluster-fly code for SPFLY.
+    matches:
+      desc_contains_any: ["fly control", "flying insect"]
+      and_exclude_if_desc_contains: ["cluster", "small fly", "drain",
+                                     "lantern", "seasonal", "spotted"]
+    pin_rtx_code: "PEST-1-3-67"
+    pin_pg: "Fly"
+    pin_jrp: R
+    confidence_boost: +0.15
+
+  - name: insect_light_trap
+    description: >
+      Insect light traps (ILT) — both the maintenance program and the annual
+      bulb replacement book to the SAME code. Evidence: RABR "Annual Bulb
+      Replacement" and RFILT "Insect Light Trap Maintenance Program" ->
+      PEST-1-3-17.
+    matches:
+      desc_contains_any: ["insect light trap", "bulb replacement"]
+    pin_rtx_code: "PEST-1-3-17"
+    pin_pg: "Fly"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: food_safety_services
+    description: >
+      Food-safety work (audit prep, quality meetings) -> PEST-1-5-21
+      (COMMERCIAL PEST GENMAINT ADDED FOOD SERVICE). Evidence: FSAP "Food
+      Safety Audit Prep" and FSQM "Food Safety Quality Meeting".
+    matches:
+      desc_contains: "food safety"
+    pin_rtx_code: "PEST-1-5-21"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.15
+
+  # =====================================================================
+  # COPESAN — Assured is a Copesan partner. RTX has dedicated C-prefix codes.
+  # Mirrors the holders KB convention. NOT every Copesan code goes to a
+  # C-prefix code: CCIC (crawling insect) does not, so "interior insect" is
+  # matched explicitly rather than a bare "insect".
+  # =====================================================================
+  - name: copesan_interior_insect
+    description: >
+      Copesan interior insect control -> C INSECT INSIDE (RTX desc: "INSECT
+      TREATMENT INTERIOR"). Evidence: CRIIC.
+    matches:
+      desc_contains: "copesan"
+      and_desc_contains: "interior insect"
+    pin_rtx_code: "C INSECT INSIDE"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: copesan_rodent
+    description: >
+      Copesan rodent control -> C RODENT CONTRL. Evidence: CRIRC "Copesan -
+      Interior Rodent Control". The engine sent it to a general-pest code.
+    matches:
+      desc_contains: "copesan"
+      and_desc_contains: "rodent"
+    pin_rtx_code: "C RODENT CONTRL"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # BED BUG — commercial vs residential is a structured distinction with
+  # distinct codes (a COM/RES twin, exactly the case exemplars can't split).
+  # =====================================================================
+  - name: bed_bug_commercial
+    description: >
+      Commercial bed-bug treatment -> BB-5-10-36 (BED BUG PROTECT+ ESSENTIAL
+      MULTI FAMILY). Evidence: BBCOMM.
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains: "commercial"
+    pin_rtx_code: "BB-5-10-36"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  - name: bed_bug_residential
+    description: >
+      Residential bed-bug treatment -> BB-5-6-35 (BED BUG PROTECT+ ESSENTIAL
+      RESIDENTIAL). Evidence: BBRES. Excludes the follow-up (BBRESFU), which
+      is a different code.
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains: "residential"
+      and_exclude_if_desc_contains: ["follow up", "follow-up"]
+    pin_rtx_code: "BB-5-6-35"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  - name: bed_bug_inspection_or_monitoring
+    description: >
+      For Assured, bed-bug MONITORING and VISUAL INSPECTION are the same
+      thing -> BB-5-5-26 (BED BUG INSPECTION). Evidence: BBVIS and BBMONITOR
+      both -> BB-5-5-26. (The analyst flagged "is monitoring and inspection
+      same?" — they mapped both the same way, so we follow the data, but this
+      is worth confirming.)
+    matches:
+      source_code_prefix: "BB"
+      and_desc_contains_any: ["monitoring", "visual inspection"]
+    pin_rtx_code: "BB-5-5-26"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.15
+
+  # =====================================================================
+  # TERMITE RENEWALS — the product line drives the code (Sentricon bait vs
+  # liquid). The engine landed the right family but the wrong product.
+  # =====================================================================
+  - name: sentricon_termite_renewal
+    description: >
+      Sentricon termite renewal -> TERM-2-2-38 (SENTRICON BAIT SUB TERMITE
+      PREVENTATIVE). Evidence: ANRENEWSENT and RTERMSENT.
+    matches:
+      desc_contains_all: ["sentricon", "renewal"]
+    pin_rtx_code: "TERM-2-2-38"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: liquid_termite_renewal
+    description: >
+      Liquid termite renewal -> TERM-2-2-48 (LIQUID RT SUB TERMITE
+      PREVENTATIVE). Evidence: ANRENEWLIQUID.
+    matches:
+      desc_contains_all: ["liquid", "termite", "renewal"]
+    pin_rtx_code: "TERM-2-2-48"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # SPOTTED LANTERNFLY — recurring is FOLIAR (R), one-off/special is
+  # SYSTEMIC (J). A real J/R distinction, not a naming quirk.
+  # =====================================================================
+  - name: lanternfly_recurring
+    description: >
+      Recurring spotted-lanternfly service -> PEST-1-3-75 (LANTERNFLY FOLIAR
+      - MAINTENANCE). Evidence: RCSLF.
+    matches:
+      desc_contains: "lantern"
+      and_desc_contains: "recurring"
+    pin_rtx_code: "PEST-1-3-75"
+    pin_pg: "Specialty Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: lanternfly_special
+    description: >
+      One-off / special spotted-lanternfly service -> PEST-1-3-74 (LANTERNFLY
+      SYSTEMIC - CORRECTIVE). Evidence: SSLFS.
+    matches:
+      desc_contains: "lantern"
+      and_desc_contains: "special"
+    pin_rtx_code: "PEST-1-3-74"
+    pin_pg: "Specialty Pest"
+    pin_jrp: J
+    confidence_boost: +0.20
