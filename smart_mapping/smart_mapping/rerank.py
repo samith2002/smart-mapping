@@ -2,8 +2,8 @@
 
 The model sees:
   - source row (standalone, code, description, class)
-  - locked Category
-  - top RTX candidates (within Category)
+  - the likely Category (a prior — a soft ranking boost, NOT a filter)
+  - top RTX candidates (ranked over the FULL catalog)
   - nearest labeled exemplars (same standalone weighted higher)
   - glossary excerpt + HowTo rules
 
@@ -167,12 +167,12 @@ def build_prompt(
 - family_stem: {norm.family_stem or '(none)'}
 - normalized_text: {norm.normalized_text}
 
-LOCKED CATEGORY: {category}
+LIKELY CATEGORY (a prior, not a filter — candidates may fall outside it): {category}
 
 DOMAIN RULES THAT MATCHED THIS ROW (written by analysts who know this standalone):
 {_kb_rules_block(rule_hits)}
 
-RTX CANDIDATES (from catalog, within Category; KB boosts already applied to ranking):
+RTX CANDIDATES (top matches over the full catalog; category + KB boosts already applied to ranking):
 {_candidate_block(rtx_candidates)}
 
 LABELED EXEMPLARS (previous mappings; same-standalone weighted higher):
