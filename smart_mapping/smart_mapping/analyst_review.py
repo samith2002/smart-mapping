@@ -97,15 +97,24 @@ def write_analyst_review(rows: list[dict], path: str) -> str:
 
     # --- Sheet 3: Candidates (escalated only) ---
     cs = wb.create_sheet("Candidates")
+    # Legend as a full-width banner MERGED across all candidate columns — so it
+    # reads as one line instead of stacking vertically in the narrow column A
+    # (which distorted the whole sheet).
+    cs.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(CAND_COLS))
     lc = cs.cell(1, 1, LEGEND)
-    lc.alignment = Alignment(wrap_text=True, vertical="top")
+    lc.alignment = Alignment(wrap_text=True, vertical="center", horizontal="left")
+    lc.font = Font(italic=True, color="1F355E")
+    cs.row_dimensions[1].height = 28
     for j, h in enumerate(CAND_COLS, 1):
         c = cs.cell(3, j, h)
         c.font = HDR_DARK
         c.fill = AMBER
         if j >= 5:
             cs.column_dimensions[c.column_letter].width = _CAND_WIDTH
+    cs.column_dimensions["A"].width = 16
     cs.column_dimensions["B"].width = _WIDTHS["source_description"]
+    cs.column_dimensions["C"].width = 16
+    cs.column_dimensions["D"].width = 10
     for i, r in enumerate(review, 4):
         cs.cell(i, 1, r.get("source_code", ""))
         cs.cell(i, 2, r.get("source_description", ""))
