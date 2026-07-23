@@ -28,9 +28,22 @@ from .retrieve import Exemplar, RtxCandidate
 
 load_dotenv()
 
-# Retry policy for transient Vertex AI errors (429 quota / 503).
+# Retry policy for transient Vertex AI errors (429 quota / 503) AND hung calls.
 _MAX_RETRIES = 5
-_BACKOFF_BASE = 2.0   # seconds: 2, 4, 8, 16 between attempts
+_BACKOFF_BASE = 2.0        # seconds: 2, 4, 8, 16 between attempts
+# Per-request timeout (ms). Without it, a Gemini call that hangs (connection
+# open, no response) blocks the whole sequential batch forever — this actually
+# stalled a run for ~50 min on a single row. A rerank call normally finishes in
+# seconds; 120s is a generous ceiling before we treat it as hung and retry.
+_REQUEST_TIMEOUT_MS = 120_000
+
+# Timeout exceptions raised under google-genai's httpx transport. Imported
+# defensively so a missing httpx never breaks the import.
+try:
+    import httpx as _httpx
+    _TIMEOUT_ERRORS: tuple = (_httpx.TimeoutException,)
+except Exception:
+    _TIMEOUT_ERRORS = ()
 
 
 PATTERN_TAGS = (
@@ -266,7 +279,12 @@ def rerank(
 
     cfg = get_config()
     # Gemini 3 is served from the global endpoint (not regional us-central1 yet).
-    client = genai.Client(vertexai=True, project=cfg.project, location=cfg.gemini_location)
+    # http_options carries the per-request timeout so a hung call aborts instead
+    # of blocking the batch.
+    client = genai.Client(
+        vertexai=True, project=cfg.project, location=cfg.gemini_location,
+        http_options=types.HttpOptions(timeout=_REQUEST_TIMEOUT_MS),
+    )
 
     prompt = build_prompt(norm, category, rtx_candidates, exemplars, rule_hits)
     gen_config = types.GenerateContentConfig(
@@ -274,8 +292,9 @@ def rerank(
         temperature=0.1,
         response_mime_type="application/json",
     )
-    # Retry transient Vertex errors (429 rate-limit / quota, 503) with
-    # exponential backoff so a momentary spike doesn't fail the whole batch.
+    # Retry transient failures — 429 rate-limit / quota, 503, AND a timed-out
+    # (hung) call — with exponential backoff, so neither a momentary spike nor a
+    # single stuck request fails or freezes the whole batch. Anything else raises.
     resp = None
     for attempt in range(_MAX_RETRIES):
         try:
@@ -285,8 +304,10 @@ def rerank(
                 config=gen_config,
             )
             break
-        except APIError as e:
-            if getattr(e, "code", None) not in (429, 503) or attempt == _MAX_RETRIES - 1:
+        except Exception as e:
+            code = getattr(e, "code", None)
+            is_timeout = isinstance(e, _TIMEOUT_ERRORS) or "timeout" in type(e).__name__.lower()
+            if not (code in (429, 503) or is_timeout) or attempt == _MAX_RETRIES - 1:
                 raise
             time.sleep(_BACKOFF_BASE * (2 ** attempt))
     raw = (resp.text if resp else "") or ""
