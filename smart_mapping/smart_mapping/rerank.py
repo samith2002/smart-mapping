@@ -307,7 +307,9 @@ def rerank(
         except Exception as e:
             code = getattr(e, "code", None)
             is_timeout = isinstance(e, _TIMEOUT_ERRORS) or "timeout" in type(e).__name__.lower()
-            if not (code in (429, 503) or is_timeout) or attempt == _MAX_RETRIES - 1:
+            # 429 quota, 503 unavailable, 504 server deadline, or a client-side
+            # timeout — all transient; retry with backoff. Anything else raises.
+            if not (code in (429, 503, 504) or is_timeout) or attempt == _MAX_RETRIES - 1:
                 raise
             time.sleep(_BACKOFF_BASE * (2 ** attempt))
     raw = (resp.text if resp else "") or ""
