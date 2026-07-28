@@ -1,0 +1,231 @@
+# Seitz-specific source-code patterns.
+# Mined from the human-filled SeitzServiceCode_RNAPPSC ground truth (322 codes).
+#
+# Data quality: GT is 322/322 RTX-reachable, 0 "?" — and CORROBORATED (a second
+# sheet 'Sheet1'/STZPP carries a duplicate rtx mapping; 298 overlap, 0 disagree).
+# BUT ~48% of codes (153) have NO description at all — just a cryptic code like
+# "CLASSIC QTLY", "2X YR 12", "BBMONTHLY 5". Retrieval can't touch those, so the
+# pins below decode Seitz's code conventions deterministically. Each keys off
+# source_code_regex (the raw code string only — NOT the description), so it is
+# precise and never fires on a described row that merely mentions the word.
+# Numeric suffixes on codes (…12, …20, …5, …2.5) are branch/commission %, ignored.
+#
+# The sheet is a FIRST DRAFT, not analyst-signed-off, so we stay surgical and
+# leave the ambiguous cases to retrieval + the LLM:
+#   - "TRI"/"CLASSIC TRI" is inconsistent: CLASSIC TRI -> PC 3X YEAR (tri-annual),
+#     but TRI / TRI-SERVIC / CALSSIC TRI (typo) -> PEST-1-5-2. Not pinned.
+#   - "TPP" is ambiguous: TERMITE TPP -> TERM-2-6-34 (Termite Protection Plan) vs
+#     TICK MOSQ PP / TPP 12 -> PEST-1-3-43 (tick program). Not pinned.
+#   - OnGuard termite (OG *-TC) splits TERM-2-6-207 vs -206 (service vs pay-plan);
+#     these carry descriptions, left to retrieval.
+#   - PEST-1-5-2 (x57) is a heterogeneous catch-all (OnGuard premium pest, TRI,
+#     commission entries) — too mixed to pin; left to retrieval + LLM.
+#
+# Flag to analyst — GT rows that contradict their own siblings (our pin returns
+# the consistent answer; verify these are not slips):
+#   - EVERY 2WKS5 -> PEST-1-5-2, but EVERY 2WKS12/20 -> PC 2X MONT.
+#   - CHARGE PAYM / CHARGE PAYME -> PEST-1-5-2, but CHARGE PAY 6 -> PAYHIST.
+#   - PS SERVICE -> PEST-1-5-2, but PS SERVIC / PS SERVI 20 -> PEST-1-5-11.
+#   - TICK MO PP 3.5 / TICK MOS PP 7 -> PEST-1-6-35 (tick maint), but the rest of
+#     the TICK* family -> PEST-1-3-43 (our pin follows the majority).
+
+patterns:
+
+  # =====================================================================
+  # FREQUENCY CODES — Seitz's biggest no-description family. Each frequency
+  # books to the literal PC-<freq> catalog code. These are pure house
+  # shorthand the engine cannot infer from a bare code, so they are the
+  # highest-value pins. Guarded so the "bi-" and "2x" forms don't collide.
+  # =====================================================================
+  - name: freq_quarterly
+    description: >
+      Quarterly pest service -> PC QUARTER. Evidence: CLASSIC QTLY, INSIDE QTLY,
+      QUARTERLY 15/23/6/8, INS. QUARTERLY, INSIDE QTR (x25).
+    matches:
+      source_code_regex: "QUARTER|QTLY|QTRLY|QTR"
+    pin_rtx_code: "PC QUARTER"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_monthly
+    description: >
+      Monthly pest service -> PC MONTHLY. Evidence: MONTHLY, MONTHLY 12/15,
+      MONTHLY SERV*, MONTHLY LOG. Excludes BI-* (twice monthly) and BB* (bed bug).
+    matches:
+      source_code_regex: "MONTHLY"
+      and_exclude_if_source_code_prefix: ["BI", "BB"]
+    pin_rtx_code: "PC MONTHLY"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_twice_year
+    description: >
+      Twice-a-year pest service -> PC 2X YEAR. Evidence: 2X YR, 2X YEAR, 2XYR,
+      BI YEARLY, BI-YEAR, BI-YEARLY (x10).
+    matches:
+      source_code_regex: "2 ?X ?YR|2 ?X ?YEAR|BI[ -]?YEAR"
+    pin_rtx_code: "PC 2X YEAR"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_twice_month
+    description: >
+      Twice-monthly / every-two-weeks pest service -> PC 2X MONT. Evidence:
+      EVERY 2WKS, BI MONTHLY, BI-MON-LOG, BI-MONTHL-LOG, TWICE A MONTH (x8).
+    matches:
+      source_code_regex: "2 ?WKS|EVERY 2 ?WK|BI[ -]?MON|TWICE A MONTH"
+    pin_rtx_code: "PC 2X MONT"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_three_year
+    description: >
+      Three-times-a-year pest service -> PC 3X YEAR. Evidence: 3 PS PER YR,
+      PS 3X YR (x7 incl. CLASSIC TRI, which is NOT pinned — see header note).
+    matches:
+      source_code_regex: "3 ?X ?YR|3 ?X ?YEAR|3 PS PER YR|PS 3X ?YR"
+    pin_rtx_code: "PC 3X YEAR"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_weekly
+    description: >
+      Weekly pest service -> PC WEEKLY. Evidence: WEEKLY, WEEKLY 12/20,
+      WEEKLY SERVIC (x4).
+    matches:
+      source_code_regex: "WEEKLY"
+      and_exclude_if_source_code_prefix: ["BI", "TRI"]
+    pin_rtx_code: "PC WEEKLY"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # BED BUG — three distinct sub-families with distinctive code stems.
+  # =====================================================================
+  - name: bed_bug_initial
+    description: >
+      Bed-bug initial / apprehend / no-prep-initial -> BB-5-1-1 (BED BUG
+      INITIAL). Evidence: BB APPREHND 1ST, BB APREHEND-2ND..4TH, NO PREP INIT*,
+      KNOCKDOWN, BID BB.
+    matches:
+      source_code_regex: "APREHEND|APPREHND|NO PREP INT|KNOCKDOWN|BID BB"
+    pin_rtx_code: "BB-5-1-1"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  - name: bed_bug_liquid_conventional
+    description: >
+      Bed-bug liquid conventional treatment -> BB-5-5-34 (BED BUG CONVENTIONAL
+      TRMT - CORRECTIVE). Evidence: BBLIQUID-1ST/2ND/3RD.
+    matches:
+      source_code_regex: "BBLIQUID"
+    pin_rtx_code: "BB-5-5-34"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  - name: bed_bug_maintenance
+    description: >
+      Bed-bug recurring maintenance / protect / monthly -> BB-5-5-32 (BED BUG
+      MAINTENANCE SERVICE). Evidence: BBMONTHLY*, BB PROTECT, BBPP, BB HOME MAIN*,
+      BBM PS, BB POST-TREAT.
+    matches:
+      source_code_regex: "BBMONTHLY|BB PROTECT(?! PLA)|BBPP|BB HOME MAIN|^BBM |BB POST"
+    pin_rtx_code: "BB-5-5-32"
+    pin_pg: "Bed Bug"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # MOSQUITO / TICK — all TICK* codes book to the mosquito/tick program.
+  # =====================================================================
+  - name: mosquito_tick_program
+    description: >
+      Tick / mosquito program -> PEST-1-3-43 (COMMERCIAL MOSQUITO TICK PROGRAM).
+      Evidence: TICK 12/15/20, TICK MOS 5, TICK MOSQ PP 20.
+    matches:
+      source_code_regex: "TICK"
+    pin_rtx_code: "PEST-1-3-43"
+    pin_pg: "Mosquito&Tick"
+    pin_jrp: J
+    confidence_boost: +0.15
+
+  # =====================================================================
+  # POWER SPRAY — exterior perimeter treatment.
+  # =====================================================================
+  - name: power_spray_perimeter
+    description: >
+      Power-spray / perimeter service -> PEST-1-5-11 (EXTERIOR INSECT PERIMETER
+      TREATMENT). Evidence: POWERSPRAY 12, 4X POWERSPRAY, PS SERVI 20, PS SERVIC.
+    matches:
+      source_code_regex: "POWERSPRAY|PS SERV"
+    pin_rtx_code: "PEST-1-5-11"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.15
+
+  # =====================================================================
+  # ACCOUNTING / ADMIN lines — not services.
+  # =====================================================================
+  - name: bid_is_estimate
+    description: >
+      A bid is an estimate -> ESTIMATE. Evidence: BID FUNGUS/INSUL/OG/PC/RC/
+      TERMITE, BID, ESTIMATE. Excludes BID BB (bed bug initial), BID ENCAP
+      (encapsulation), BID DEHUM (dehumidifier) which are real services.
+    matches:
+      source_code_regex: "^BID (FUNGUS|INSUL|OG|PC|RC|TERMITE)|^BID$|^ESTIMATE$"
+    pin_rtx_code: "ESTIMATE"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+    confidence_boost: +0.15
+
+  - name: charge_payment_history
+    description: >
+      Charge/payment ledger line -> PAYHIST (Payment History). Evidence:
+      CHAR PYMT 12/15, CHAR/PYMT 2.5%, CHARGE PAY 6, CHARGE/PAY.
+    matches:
+      source_code_regex: "CHAR.*PY|CHARGE.*PAY"
+    pin_rtx_code: "PAYHIST"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: F
+    confidence_boost: +0.20
+
+  - name: cancellation_fee
+    description: >
+      Early termination / cancellation fee -> PEST-5-5-34 (CANCELLATION FEE).
+      Evidence: ETF-PC, ETF-TC, CANCEL MAINT FE.
+    matches:
+      source_code_regex: "^ETF|CANCEL"
+    pin_rtx_code: "PEST-5-5-34"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  - name: paid_in_advance_discount
+    description: >
+      Paid-in-advance percentage discount -> PESTDISCOUNTJ (PEST JOB DISCOUNT).
+      Evidence: 3 PERCENTPIA, PERCENTPIA-3, PERCENTPIAOFFER.
+    matches:
+      source_code_regex: "PERCENTPIA"
+    pin_rtx_code: "PESTDISCOUNTJ"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: D
+    confidence_boost: +0.20
+
+  - name: collection_fee
+    description: >
+      Bad-debt / collection / returned-item charge -> COLLECTION-FEE. Evidence:
+      BAD CHECK CHARG, COLLECTION FEE, CREDIT BAD DEBT, RETURNED ITEM.
+    matches:
+      source_code_regex: "BAD CHECK|COLLECTION FEE|RETURNED ITEM"
+    pin_rtx_code: "COLLECTION-FEE"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+    confidence_boost: +0.20

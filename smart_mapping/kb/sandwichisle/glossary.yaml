@@ -1,0 +1,26 @@
+# SandwichIsle-specific glossary (layered on top of the universal glossary).
+# Expands SandwichIsle shorthand so rules + retrieval see the full terms.
+# Only shorthand actually present in SandwichIsle's ~290 codes. Keys are matched
+# whole-word (\b), so 2-letter keys only expand a standalone token.
+
+abbreviations:
+  pc: "pest control"
+  rc: "rodent control"
+  gpc: "general pest control"
+  bb: "bed bug"
+  bbug: "bed bug"
+  k9: "canine bed bug detection"
+  fume: "fumigation"
+  fvc: "fumigation vikane clearing"
+  rda: "fumigation clearance monitoring"
+  dwt: "drywood termite"
+  gt: "ground termite"
+  sent: "sentricon"
+  og: "onguard"
+  plt: "platinum home protection plan"
+  gld: "gold home protection plan"
+  slv: "silver home protection plan"
+  ilt: "insect light trap"
+  spp: "stored product pest"
+  ppb: "powder post beetle"
+  lfa: "little fire ant"

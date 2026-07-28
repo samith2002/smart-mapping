@@ -1,0 +1,146 @@
+# SandwichIsle-specific source-code patterns.
+# Mined from the human-filled SandwichIsleServiceCode_RNAPPSC ground truth
+# (290 rows; 258 map to codes in the live RTX catalog, 0 carry a "?").
+#
+# This sheet is a FIRST DRAFT and NOT signed off. It is unusually granular and
+# product-specific — many families split across corrective / maintenance /
+# initial and J vs R codes on distinctions we can't verify. Per project rule we
+# do NOT pin a defensible alternative just to match an unverified sheet, so the
+# pins below are deliberately few and surgical: each has a distinctive keyword
+# or source-code prefix, 2+ corroborating rows, and a single unambiguous target.
+# Everything else is left to retrieval + the LLM.
+#
+# Left to retrieval on purpose (too split / defensible-alternative to pin):
+#   - Fumigation taxonomy: drywood fume splits across TERM-2-2-16 (monitored /
+#     warranty), TERM-2-2-18 (curative), TERM-2-3-37 (uncover), TERM-2-98-19
+#     (annual), TERM-2-6-17 (multi-year). A broad "fumigation" pin would mis-fire.
+#   - Sentricon: splits across TERM-2-6-97 / SENT RENEWAL / SENT INSTALL /
+#     SENT MONITORING / TERM-2-6-94/96/98 / TEVO-2-6-301 by install/monitor/renewal.
+#   - Wildlife cat/animal work: PEST-1-4-2 (corrective) vs -22 (maintenance) vs
+#     -3 (exclusion) vs -1/-4/-44 — the human split looks inconsistent.
+#   - Home Protection Plans (PLT/GLD/SLV): Gold -> PEST-1-6-39, Platinum rodent ->
+#     PEST-1-5-49, Silver initial -> PEST-1-1-1 — inconsistent, verify with analyst.
+#   - Fly light / ILT: PEST-1-3-27 (bulb/web, corrective) vs PEST-1-3-17 (maint).
+#   - PC frequency codes (PC MONTHLY / PC EOM / PC QUARTER): "monthly"/"quarterly"
+#     collide with Sentricon / drywood / renewal rows — needs the analyst's rule.
+#
+# Flag to the analyst — these read like human slips, NOT engine misses:
+#   - ORNAMENTAL "Ornamental Treatment" -> TERM-2-3-1 (LEGACY TERMITE RENEWAL).
+#   - BB2NDFU "Bed Bug 2nd Follow Up" -> BIO-4-98-93 (BIOREMEDIATION FOLLOW UP),
+#     while every other bed-bug follow-up -> BB-5-98-93. (Our follow-up pin below
+#     deliberately returns BB-5-98-93 for it — the consistent read.)
+#   - PACKINGOFITEMS "Packing of Items for Fumigation" -> BB-5-5-91 (BED BUG LABOR).
+#   - FOGGING "Fogging Machine" -> BIRD-3-3-11 (BIRD MISTING/FOGGING).
+#   - AUTOPAY-DISC -> AIRDISCOUNTJ; ODOR REMOVE BAG -> AIR-13-1-1 (Air Hygiene).
+#
+# Suggestions act as retrieval boosts + LLM hints; the engine still resolves.
+
+patterns:
+
+  # =====================================================================
+  # DRYWOOD SPOT — a distinct product from tarp fumigation. Every drywood
+  # SPOT treatment (any frequency) books to the local-spot code, NOT to a
+  # fumigation code. "drywood" + "spot" is specific enough to stand alone.
+  # =====================================================================
+  - name: drywood_spot_treatment
+    description: >
+      Drywood termite SPOT treatment -> TERM-2-3-20 (LOCAL SPOT + DRYWOOD
+      DEFEND RT PREVENTATIVE). Evidence: DRYSPOT, DRYSPOTMONTHLY,
+      DRYSPOTBIMONTHL, DRYSPOTQUARTERL. Kept out of the fumigation family.
+    matches:
+      desc_contains_all: ["drywood", "spot"]
+    pin_rtx_code: "TERM-2-3-20"
+    pin_pg: "Drywood"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # BED BUG follow-up / heat / fumigation — three distinct, distinctive
+  # sub-services with their own codes. Inspection is intentionally NOT
+  # pinned (BB-5-5-26 corrective vs BB-5-5-28 maintenance is a defensible
+  # split the human is inconsistent on).
+  # =====================================================================
+  - name: bed_bug_followup
+    description: >
+      Bed-bug follow-up visit -> BB-5-98-93 (BED BUG FOLLOW UP CORRECTIVE).
+      Evidence: BB FUP, BB1STFU, BB3RDFU, BBUG FREE F/U. Excludes inspection
+      follow-ups (FU BB INSP -> BB-5-10-35). Also returns this for BB2NDFU,
+      whose BIO-4-98-93 mapping is flagged above as a likely slip.
+    matches:
+      desc_contains_all: ["bed bug", "follow"]
+      and_exclude_if_desc_contains: ["inspection"]
+    pin_rtx_code: "BB-5-98-93"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.15
+
+  - name: bed_bug_heat_treatment
+    description: >
+      Bed-bug heat treatment (heat chamber / heat project) -> BB-5-5-43 (BED
+      BUG HEAT TREATMENT - CORRECTIVE). Evidence: HEAT CHAMBER, HEAT PROJ ELTD,
+      HEAT PROJECT DF, HEAT PROJECT EL — all HEAT* source codes.
+    matches:
+      source_code_prefix: "HEAT"
+    pin_rtx_code: "BB-5-5-43"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  - name: bed_bug_fumigation
+    description: >
+      Bed-bug fumigation -> BB-5-5-33 (BED BUG FUMIGATION - CORRECTIVE).
+      Evidence: BB FUMIGATION, SUBFUME-BB. "bed bug" + "fumigation" keeps this
+      out of the drywood-termite fume family.
+    matches:
+      desc_contains_all: ["bed bug", "fumig"]
+    pin_rtx_code: "BB-5-5-33"
+    pin_pg: "Bed Bug"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # OVOCONTROL — bird birth-control bait program. A specific product that
+  # books to the bird trapping/maintenance code, not a generic pest code.
+  # =====================================================================
+  - name: ovocontrol_bird
+    description: >
+      OvoControl bird program -> BIRD-3-5-2 (BIRD TRAPPING - MAINTENANCE).
+      Evidence: OVOCONTROL, OVOMAINTREBAIT, OVOSETMONSPCSBT — all OVO* codes.
+    matches:
+      source_code_prefix: "OVO"
+    pin_rtx_code: "BIRD-3-5-2"
+    pin_pg: "Bird & Bat"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # NUVAN — a fumigant product, but SandwichIsle books Nuvan work as a
+  # general-pest corrective service, not a fumigation code.
+  # =====================================================================
+  - name: nuvan_general_pest
+    description: >
+      Nuvan treatment -> PEST-1-5-1 (GENERAL PEST CONTROL - CORRECTIVE).
+      Evidence: NUVAN TREATMENT, NUVANUNCOVER. Prevents the engine reading
+      "Nuvan" as a fumigation service.
+    matches:
+      source_code_prefix: "NUVAN"
+    pin_rtx_code: "PEST-1-5-1"
+    pin_pg: "General Pest"
+    pin_jrp: J
+    confidence_boost: +0.15
+
+  # =====================================================================
+  # EARLY TERMINATION FEE — an accounting line, not a service. Only the
+  # clean ETF* codes are pinned; plan-cancel fees (PLT/GLD/SLV *-C) are left
+  # alone because the human routes them inconsistently.
+  # =====================================================================
+  - name: early_termination_fee
+    description: >
+      Early termination fee -> PEST-5-5-34 (CANCELLATION FEE). Evidence:
+      ETF-PC, ETF-TC.
+    matches:
+      source_code_prefix: "ETF"
+    pin_rtx_code: "PEST-5-5-34"
+    pin_pg: "Accounting Adjustments"
+    pin_jrp: J
+    confidence_boost: +0.20

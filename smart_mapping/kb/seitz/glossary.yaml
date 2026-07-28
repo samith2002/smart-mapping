@@ -1,0 +1,19 @@
+# Seitz-specific glossary (layered on top of the universal glossary).
+# Expands Seitz shorthand so retrieval + the LLM see full terms. Helps the
+# ~48% of Seitz codes that carry NO description (only a code string).
+# Note: the code_patterns pins key off source_code_regex (the raw code), so
+# they do NOT depend on these expansions — this glossary only aids retrieval.
+
+abbreviations:
+  og: "onguard"
+  bb: "bed bug"
+  pc: "pest control"
+  rc: "rodent control"
+  tc: "termite"
+  qtly: "quarterly"
+  pia: "paid in advance"
+  etf: "early termination fee"
+  encap: "encapsulation"
+  dehum: "dehumidifier"
+  mos: "mosquito"
+  mosq: "mosquito"
