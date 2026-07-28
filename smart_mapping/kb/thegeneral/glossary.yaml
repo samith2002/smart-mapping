@@ -1,0 +1,12 @@
+# TheGeneral-specific glossary (layered on the universal glossary).
+# TheGeneral codes ALL carry descriptions, so this is light — it only aids
+# retrieval on a few abbreviations. The code_patterns pins key off the raw
+# source_code / description, not these expansions.
+
+abbreviations:
+  a-s: "additional service"
+  rt: "retreat"
+  pc: "pest control"
+  bb: "bed bug"
+  imm: "indian meal moth"
+  ilt: "insect light trap"

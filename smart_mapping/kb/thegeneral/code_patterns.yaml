@@ -1,0 +1,128 @@
+# TheGeneral-specific source-code patterns.
+# Mined from the human-filled TheGeneralServiceCode_RNAPPSC ground truth (162 codes).
+#
+# Data quality: GT 153/153 RTX-reachable, 0 "?", and EVERY code has a description
+# (0 no-description) — so retrieval + the LLM can carry most rows. The KB stays
+# light: it pins the two big PREFIX conventions the engine would otherwise miss
+# (A-S = additional service -> follow-up; RT/RETREAT -> retreat), a small set of
+# frequency codes, and termite renewal. The single-pest rows (roaches, spiders,
+# wasps, mice…) are deliberately left to retrieval — the general-vs-specialty
+# split (PEST-1-5-1 vs PEST-1-6-111 vs a pest-specific code) is exactly what the
+# pest name + retrieval/LLM should decide, not a rule.
+#
+# FIRST DRAFT, not analyst-signed-off. Flag to the analyst (from their Comments):
+#   - A-S <pest> -> PEST-1-98-93: analyst wrote "Considering as follow up" — the
+#     convention is consistent across 42 rows but they were tentative. Confirm.
+#   - SEASONAL INT / SEASONAL SERVICE -> PEST-1-6-15, but analyst noted PEST-1-6-62.
+#   - BAD DEBT -> COLLECTION-PAID, but analyst noted COLLECTION-SENT.
+#   - BED BUGS / BED BUG INSPECT: analyst "Check for R or J".
+#   - TERMITE TREATMT -> TERM-2-4-12: "Need confirmation".
+#   - PRODUCT SALES -> PEST-1-9-1: "Could be some general…".
+
+patterns:
+
+  # =====================================================================
+  # ADDITIONAL SERVICE (A-S <pest>) — TheGeneral's biggest family (x42).
+  # Every "A-S …" / "ADDL SERVICE …" code books to the follow-up code,
+  # regardless of pest. Distinctive prefix, so it stands alone.
+  # =====================================================================
+  - name: additional_service_followup
+    description: >
+      Additional-service visit (A-S <pest>) -> PEST-1-98-93 (PEST FOLLOW UP
+      CORRECTIVE). Evidence: A-S ANTS, A-S BEETLES, A-S C-ANTS … (x42, all
+      "ADDL SERVICE"). Analyst comment "Considering as follow up".
+    matches:
+      source_code_regex: "^A-S "
+    pin_rtx_code: "PEST-1-98-93"
+    pin_pg: "General Pest"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # RETREAT (RT <pest> / RETREAT) — x30. Books to the retreat extra-service
+  # code. Excludes bed-bug retreat (RT BED BUGS -> BB-5-98-95, its own code).
+  # =====================================================================
+  - name: retreat_extra_service
+    description: >
+      Retreat / re-treatment visit -> PEST-1-98-95 (PEST RETREAT EXTRA SERVICE).
+      Evidence: RETREAT, RT ANTS, RT MICE, RT GERMAN ROACH … (x30). Excludes
+      bed-bug retreat, which has its own code (BB-5-98-95).
+    matches:
+      desc_contains: "retreat"
+      and_exclude_if_desc_contains: ["bed bug"]
+    pin_rtx_code: "PEST-1-98-95"
+    pin_pg: "General Pest"
+    pin_jrp: J
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # FREQUENCY CODES — small but the LLM tends to default these to a general
+  # pest code instead of the literal PC-<freq> catalog code. Pinned for
+  # determinism. Guarded so semi-monthly / EOM don't collide with monthly.
+  # =====================================================================
+  - name: freq_monthly
+    description: >
+      Monthly pest control -> PC MONTHLY. Evidence: MONTHLY SERVICE, PC-MONTHLY.
+      Excludes SEMI-MONTHLY (twice monthly) and EOM.
+    matches:
+      source_code_regex: "MONTHLY"
+      and_exclude_if_source_code_prefix: ["SEMI", "BI", "EOM"]
+    pin_rtx_code: "PC MONTHLY"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_quarterly
+    description: >
+      Quarterly pest control -> PC QUARTER. Evidence: PC-QUARTERLY, QUARTERLY P.C.
+    matches:
+      source_code_regex: "QUARTER"
+    pin_rtx_code: "PC QUARTER"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_weekly
+    description: >
+      Weekly pest control -> PC WEEKLY. Evidence: PC-WEEKLY, WEEKLY SERVICE.
+    matches:
+      source_code_regex: "WEEKLY"
+    pin_rtx_code: "PC WEEKLY"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_semimonthly
+    description: >
+      Semi-monthly (twice a month) pest control -> PC 2X MONT. Evidence:
+      SEMI-MONTHLY.
+    matches:
+      source_code_regex: "SEMI[ -]?MONTHLY"
+    pin_rtx_code: "PC 2X MONT"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  - name: freq_every_other_month
+    description: >
+      Every-other-month pest control -> PC EOM. Evidence: EOM PEST CONTROL.
+    matches:
+      source_code_regex: "EOM|EVERY OTHER MONTH"
+    pin_rtx_code: "PC EOM"
+    pin_pg: "General Pest"
+    pin_jrp: R
+    confidence_boost: +0.20
+
+  # =====================================================================
+  # TERMITE RENEWAL — x3, distinctive.
+  # =====================================================================
+  - name: termite_renewal
+    description: >
+      Termite renewal -> TERM-2-3-1 (LEGACY TERMITE RENEWAL - WARRANTY).
+      Evidence: T-RENEWAL, TERMITE RENEWAL, TMITE INP RNWL.
+    matches:
+      desc_contains_all: ["termite", "renewal"]
+    pin_rtx_code: "TERM-2-3-1"
+    pin_pg: "Subterranean"
+    pin_jrp: R
+    confidence_boost: +0.20
