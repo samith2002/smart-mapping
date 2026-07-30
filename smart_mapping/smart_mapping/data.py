@@ -181,6 +181,39 @@ def _load_cooper_mappings() -> pd.DataFrame:
     return df
 
 
+def _load_extra_prod_mappings() -> list[pd.DataFrame]:
+    """Auto-load any additional ``*_prod_mappings`` sheet beyond greg/cooper —
+    an approved standalone promoted into the exemplar corpus (JP Pest, and future
+    Phase-3 brands as they're signed off). The standalone name is the sheet
+    prefix (``jppest_prod_mappings`` -> ``jppest``), so onboarding a verified
+    brand is a drop-in: add a sheet, no code change. Only mapped rows (a real
+    source_code AND rtx_code) become exemplars."""
+    known = {"greg_prod_mappings", "coop_prod_mappings"}
+    xls = pd.ExcelFile(_prod_file())
+    out: list[pd.DataFrame] = []
+    for sheet in xls.sheet_names:
+        if not sheet.endswith("_prod_mappings") or sheet in known:
+            continue
+        df = pd.read_excel(xls, sheet_name=sheet).rename(columns={
+            "Service Code": "source_code",
+            "Description": "source_description",
+            "Active": "active",
+            "RTX Service Code": "rtx_code",
+            "RTX Service Description": "rtx_description",
+            "RTX Type": "rtx_type",
+            "RTX Class": "rtx_class",
+            "RTX Category": "category",
+            "RTX Product Group": "product_group",
+            "RTX Service Line": "service_line",
+            "RTX LOB": "lob",
+            "RTX LOB Description": "lob_description",
+        })
+        df["standalone"] = sheet[: -len("_prod_mappings")]
+        df = df.dropna(subset=["source_code", "rtx_code"]).reset_index(drop=True)
+        out.append(df)
+    return out
+
+
 def _load_reviewed_mappings() -> pd.DataFrame:
     """Analyst-approved corrections promoted into the exemplar corpus (the
     compounding loop). Same schema as the prod sheets, plus a ``source`` tag so
@@ -245,7 +278,8 @@ def load_mappings() -> pd.DataFrame:
     The RTX-side hierarchy is re-derived from the live catalog (not the stored
     workbook columns) so exemplars never carry a stale taxonomy into the prompt.
     """
-    parts = [_load_greg_mappings(), _load_cooper_mappings(), _load_reviewed_mappings()]
+    parts = [_load_greg_mappings(), _load_cooper_mappings(),
+             *_load_extra_prod_mappings(), _load_reviewed_mappings()]
     parts = [p for p in parts if not p.empty]
     cols = ["standalone", "source_code", "source_description",
             "rtx_code", "rtx_description", "category", "product_group",
