@@ -9,6 +9,7 @@ from .confidence import ConfidenceReport, score_confidence
 from .jrp import JrpResult, classify_jrp
 from .kb import RuleHit, get_kb
 from .normalize import NormalizedInput, normalize
+from .rate import RateSignal
 from .rerank import RerankResult, rerank
 from .retrieve import Exemplar, Retriever, RtxCandidate, get_retriever
 
@@ -89,12 +90,51 @@ def _rtx_lookup(retriever: Retriever, rtx_code: str) -> dict:
     }
 
 
+def _is_initial(desc: str) -> bool:
+    return "initial" in (desc or "").lower()
+
+
+def _apply_rate_guardrails(chosen: str, norm, cands, retriever):
+    """Enforce Amy's hard Phase-3 rules AFTER rerank — so they win over an
+    exemplar/LLM pull — but conservatively: never change a pick that already
+    satisfies the rule. Returns (rtx_code, note_or_None, force_escalate).
+
+      (a) INITIAL: if the description says 'initial' and the pick is NOT an
+          Initial code, switch to a retrieved Initial code; if none was
+          retrieved, leave the pick and FLAG for review (no blind fallback yet —
+          awaiting Amy's generic-Initial fallback codes).
+      (b) TERMITE/PEST: never map a termite service to a PEST code — flag it.
+    """
+    rate = norm.rate
+    note = None
+    escalate = False
+    code = chosen
+    if rate is not None and rate.force_initial:
+        chosen_desc = _rtx_lookup(retriever, chosen).get("rtx_description", "")
+        if not _is_initial(chosen_desc):
+            init_cands = [c for c in cands if _is_initial(c.rtx_description)]
+            if init_cands:
+                code = init_cands[0].rtx_code
+                note = (f"initial rule: '{chosen}' is not an Initial code; switched to "
+                        f"retrieved Initial code '{code}'")
+            else:
+                note = ("initial rule UNMET: description says 'initial' but no Initial code "
+                        "was retrieved and the pick is not initial — needs review")
+                escalate = True
+    if "termite" in (norm.source_description or "").lower() and str(code).upper().startswith("PEST-"):
+        note = (note + "; " if note else "") + ("guardrail: termite source mapped to a PEST "
+                                                "code — never mix termite/pest, review")
+        escalate = True
+    return code, note, escalate
+
+
 def map_row(
     *,
     standalone: str,
     source_code: str,
     source_description: str,
     source_class: str | None = None,
+    rate: "RateSignal | None" = None,
     retriever: Retriever | None = None,
     k_rtx: int = 8,
     k_exemplars: int = 6,
@@ -110,6 +150,7 @@ def map_row(
         source_description=source_description,
         source_class=source_class,
         kb=kb,
+        rate=rate,
     )
 
     # KB rule evaluation — done once, used by retrieve / rerank / jrp.
@@ -132,8 +173,12 @@ def map_row(
     # Step 4 — LLM rerank (with KB rules injected into prompt)
     rr = rerank(norm, cat.category, cands, exs, rule_hits=rule_hits)
 
+    # Phase-3 hard guardrails (conservative) — run AFTER rerank so Amy's rules
+    # beat an exemplar/LLM pull, but never override an already-correct pick.
+    final_code, guard_note, guard_escalate = _apply_rate_guardrails(rr.rtx_code, norm, cands, r)
+
     # Look up the chosen RTX code's hierarchy
-    rtx_info = _rtx_lookup(r, rr.rtx_code)
+    rtx_info = _rtx_lookup(r, final_code)
 
     # Step 5 — J/R/P (with KB hints)
     jrp = classify_jrp(norm, rtx_info.get("rtx_class", ""), rule_hits=rule_hits)
@@ -150,13 +195,15 @@ def map_row(
     if drift_alt:
         notes.append(f"drift alternative: {drift_alt}" +
                      (f" ({drift_note})" if drift_note else ""))
+    if guard_note:
+        notes.append(guard_note)
 
     # Step 7 — emit
     return MappingResult(
         standalone=standalone,
         source_code=source_code,
         source_description=source_description,
-        rtx_code=rr.rtx_code,
+        rtx_code=final_code,
         rtx_description=rtx_info.get("rtx_description", ""),
         category=rtx_info.get("category", cat.category),
         product_group=rtx_info.get("product_group", ""),
@@ -164,7 +211,7 @@ def map_row(
         jrp=jrp.jrp,
         confidence=conf.confidence,
         pattern=rr.pattern,
-        escalate=conf.escalate,
+        escalate=conf.escalate or guard_escalate,
         rationale=rr.rationale,
         notes=notes,
         rule_hits=rule_hits,

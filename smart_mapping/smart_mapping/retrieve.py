@@ -74,6 +74,10 @@ class Retriever:
     CATEGORY_BONUS = 0.20       # soft preference for the locked Category
                                 # (a bonus, not a hard filter — lets strong
                                 # cross-category semantic matches surface)
+    # Phase-3 rate signal (only fires when a row carries the rate columns).
+    RATE_LOB_BOOST_STRONG = 0.15   # strong 12-mo split -> firm nudge to R/J class
+    RATE_LOB_BOOST_WEAK = 0.05     # weak split -> soft nudge
+    RATE_INITIAL_BOOST = 0.15      # description says "initial" -> boost Initial codes
 
     def __init__(
         self,
@@ -173,6 +177,20 @@ class Retriever:
         if category:
             boost_amt = boost_amt + np.where(cats == category.lower(),
                                              self.CATEGORY_BONUS, 0.0)
+
+        # Phase-3 rate signal: nudge candidates toward the right J/R class and,
+        # when the description says "initial", toward Initial codes. No-op when
+        # the row carries no rate signal (norm.rate is None), so other
+        # standalones are unaffected.
+        rate = norm.rate
+        if rate is not None:
+            if rate.has_data and rate.lob_suffix:
+                suffix = rtx["rtx_class"].fillna("").astype(str).str.strip().str.upper().str[-1:].values
+                w = self.RATE_LOB_BOOST_STRONG if rate.is_strong else self.RATE_LOB_BOOST_WEAK
+                boost_amt = boost_amt + np.where(suffix == rate.lob_suffix, w, 0.0)
+            if rate.force_initial:
+                init_mask = np.array(["initial" in d for d in descs])
+                boost_amt = boost_amt + np.where(init_mask, self.RATE_INITIAL_BOOST, 0.0)
 
         tfidf_score = self._norm(tfidf_sims) + boost_amt
         # Per-row embedding score (only the BigQuery top-k_emb have a value).

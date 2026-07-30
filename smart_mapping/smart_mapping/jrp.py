@@ -103,6 +103,29 @@ def classify_jrp(
     rtx_letter = _normalize_rtx_class(rtx_class)
     kb_letter = _kb_suggested_jrp(rule_hits)
 
+    # Phase-3 rate prior: a STRONG 12-month split (or a forced "initial") is a
+    # data-backed prior on the service type. Empty when the row carries no rate
+    # signal, so other standalones are unaffected. (Initial is J-class.)
+    rate = norm.rate
+    rate_letter = ""
+    if rate is not None:
+        if rate.force_initial:
+            rate_letter = "J"
+        elif rate.is_strong:
+            rate_letter = rate.lob_suffix or ""
+
+    # A strong rate that disagrees with the chosen code's class is a genuine
+    # conflict (real history vs the code we landed on) -> keep the code's class
+    # but flag for review.
+    if rate_letter and rtx_letter and rate_letter != rtx_letter:
+        return JrpResult(
+            jrp=rtx_letter, rule_jrp=rule_letter, rtx_jrp=rtx_letter,
+            kb_jrp=kb_letter, matched_cue=cue, conflict=True,
+            rationale=(f"12-month history implies service type {rate_letter}, but the "
+                       f"chosen RTX code is {rtx_letter}-class ({rtx_class}). Using the "
+                       f"code's class; flagged for review."),
+        )
+
     # Priority: RTX class > KB suggestion > keyword rule.
     # RTX class is the canonical answer when present; KB suggestion is a
     # tenant-aware refinement; keyword rules are the last-resort heuristic.
@@ -119,7 +142,7 @@ def classify_jrp(
                        f"(e.g. MSQ-2 'Application' but family is Recurring)."),
         )
 
-    final = rtx_letter or kb_letter or rule_letter or ""
+    final = rtx_letter or rate_letter or kb_letter or rule_letter or ""
     if final == "":
         return JrpResult("", rule_letter, rtx_letter, kb_letter, cue, False,
                          "No J/R/P signal from rules, KB, or RTX class.")

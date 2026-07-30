@@ -162,6 +162,36 @@ def _kb_rules_block(hits: list[RuleHit]) -> str:
     return "\n".join(lines)
 
 
+def _rate_block(rate) -> str:
+    """Amy's 12-month Job/Contract split as a service-type (J/R) constraint plus
+    the hard 'initial' rule. Returns '' when the row carries no rate signal, so
+    the prompt is byte-identical for non-Phase-3 rows."""
+    if rate is None:
+        return ""
+    parts: list[str] = []
+    if rate.has_data:
+        lob = "Recurring (R)" if rate.lob_suffix == "R" else "Job / one-time (J)"
+        strength = ("STRONG — treat the class as a REQUIREMENT unless the description clearly contradicts it"
+                    if rate.is_strong else "weak — use only as a tie-breaker")
+        parts.append(
+            f"Over the last 12 months ({rate.count} records) this code booked as "
+            f"Job {rate.job*100:.1f}% / Initial {rate.initial*100:.1f}% / Contract {rate.contract*100:.1f}%. "
+            f"Dominant = {rate.dominant} -> the chosen RTX code's class should end in "
+            f"'{rate.lob_suffix}' [{lob}]. This split is {strength}."
+        )
+    if rate.force_initial:
+        parts.append(
+            "The description contains the word 'initial' -> the chosen code MUST be an Initial "
+            "code (a first-service / 'Initial' code, which is J-class), REGARDLESS of the split "
+            "above. If there is no pest-specific Initial code, use a generic Initial code; NEVER "
+            "map it to a Maintenance/Recurring (R) code, and never map a termite service to a pest code."
+        )
+    if not parts:
+        return ""
+    return ("\nSERVICE-TYPE HISTORY (12-month split — Amy's rule):\n"
+            + "\n".join("- " + p for p in parts) + "\n")
+
+
 def build_prompt(
     norm: NormalizedInput,
     category: str,
@@ -179,7 +209,7 @@ def build_prompt(
 - suffix_tag: {norm.suffix_tag or '(none)'}
 - family_stem: {norm.family_stem or '(none)'}
 - normalized_text: {norm.normalized_text}
-
+{_rate_block(norm.rate)}
 LIKELY CATEGORY (a prior, not a filter — candidates may fall outside it): {category}
 
 DOMAIN RULES THAT MATCHED THIS ROW (written by analysts who know this standalone):

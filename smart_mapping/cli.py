@@ -17,7 +17,31 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from smart_mapping.pipeline import format_result, format_trace, map_row
+from smart_mapping.rate import parse_rate
 from smart_mapping.retrieve import get_retriever
+
+
+# Phase-3 rate columns are OPTIONAL — only the Phase-3 inputs carry them. When
+# absent, `_rate_from_row` returns None and the pipeline runs exactly as before.
+_RATE_COLS = {
+    "job": ("Job_Rate", "job_rate"),
+    "initial": ("Initial_Rate", "initial_rate"),
+    "contract": ("Contract_Rate", "contract_rate"),
+    "count": ("Total_records_over_12_months", "records_12mo", "records"),
+}
+
+
+def _rate_from_row(row: dict, desc: str):
+    if not any(k in row for names in _RATE_COLS.values() for k in names):
+        return None
+    def pick(field):
+        for k in _RATE_COLS[field]:
+            v = row.get(k)
+            if v is not None and str(v).strip() != "":
+                return v
+        return 0
+    return parse_rate(description=desc, job=pick("job"), initial=pick("initial"),
+                      contract=pick("contract"), count=pick("count"))
 
 
 DEMO_CASES = [
@@ -132,10 +156,11 @@ def cmd_batch(args):
                     or row.get("Description") or "")
             cls = (row.get("source_class") or row.get("class")
                    or row.get("Class") or None)
+            rate = _rate_from_row(row, desc)
             try:
                 m = map_row(standalone=standalone, source_code=code,
-                            source_description=desc, source_class=cls, retriever=r,
-                            use_exemplars=not args.no_exemplars)
+                            source_description=desc, source_class=cls, rate=rate,
+                            retriever=r, use_exemplars=not args.no_exemplars)
                 out_row = m.to_row()
                 # Carry per-row token usage for the audit (not written to the
                 # CSV/xlsx, only to BigQuery mapping_results).
