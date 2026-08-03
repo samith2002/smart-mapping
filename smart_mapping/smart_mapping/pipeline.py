@@ -94,15 +94,16 @@ def _is_initial(desc: str) -> bool:
     return "initial" in (desc or "").lower()
 
 
-def _apply_rate_guardrails(chosen: str, norm, cands, retriever):
+def _apply_rate_guardrails(chosen: str, norm, cands, retriever, category=None):
     """Enforce Amy's hard Phase-3 rules AFTER rerank — so they win over an
     exemplar/LLM pull — but conservatively: never change a pick that already
     satisfies the rule. Returns (rtx_code, note_or_None, force_escalate).
 
       (a) INITIAL: if the description says 'initial' and the pick is NOT an
-          Initial code, switch to a retrieved Initial code; if none was
-          retrieved, leave the pick and FLAG for review (no blind fallback yet —
-          awaiting Amy's generic-Initial fallback codes).
+          Initial code, switch to a retrieved Initial code. If none was
+          retrieved, use Amy's fallback: Pest category -> PEST-1-1-1; Termite ->
+          a termite-category Initial code, else FLAG (NEVER PEST-1-1-1 for a
+          termite); anything else -> FLAG.
       (b) TERMITE/PEST: never map a termite service to a PEST code — flag it.
     """
     rate = norm.rate
@@ -113,13 +114,30 @@ def _apply_rate_guardrails(chosen: str, norm, cands, retriever):
         chosen_desc = _rtx_lookup(retriever, chosen).get("rtx_description", "")
         if not _is_initial(chosen_desc):
             init_cands = [c for c in cands if _is_initial(c.rtx_description)]
-            if init_cands:
-                code = init_cands[0].rtx_code
-                note = (f"initial rule: '{chosen}' is not an Initial code; switched to "
-                        f"retrieved Initial code '{code}'")
+            cat_l = (category or "").lower()
+            is_term = cat_l == "termite" or "termite" in (norm.source_description or "").lower()
+            if is_term:
+                term_init = [c for c in init_cands
+                             if (c.category or "").lower() == "termite"
+                             or str(c.rtx_code).upper().startswith(("TERM", "TEVO"))]
+                if term_init:
+                    code = term_init[0].rtx_code
+                    note = f"initial rule: switched to termite Initial code '{code}'"
+                else:
+                    note = ("initial rule: termite initial but no termite-category Initial code "
+                            "retrieved — pick a termite Initial (do NOT use PEST-1-1-1) — review")
+                    escalate = True
+            elif cat_l == "pest":
+                if init_cands:
+                    code = init_cands[0].rtx_code
+                    note = f"initial rule: switched to retrieved Initial code '{code}'"
+                else:
+                    code = "PEST-1-1-1"
+                    note = ("initial rule: no Initial code retrieved -> PEST-1-1-1 "
+                            "(Amy's Pest-category initial fallback)")
             else:
                 note = ("initial rule UNMET: description says 'initial' but no Initial code "
-                        "was retrieved and the pick is not initial — needs review")
+                        "retrieved and category is not Pest/Termite — needs review")
                 escalate = True
     if "termite" in (norm.source_description or "").lower() and str(code).upper().startswith("PEST-"):
         note = (note + "; " if note else "") + ("guardrail: termite source mapped to a PEST "
@@ -175,7 +193,7 @@ def map_row(
 
     # Phase-3 hard guardrails (conservative) — run AFTER rerank so Amy's rules
     # beat an exemplar/LLM pull, but never override an already-correct pick.
-    final_code, guard_note, guard_escalate = _apply_rate_guardrails(rr.rtx_code, norm, cands, r)
+    final_code, guard_note, guard_escalate = _apply_rate_guardrails(rr.rtx_code, norm, cands, r, cat.category)
 
     # Look up the chosen RTX code's hierarchy
     rtx_info = _rtx_lookup(r, final_code)
