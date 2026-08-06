@@ -9,6 +9,8 @@ from .confidence import ConfidenceReport, score_confidence
 from .jrp import JrpResult, classify_jrp
 from .kb import RuleHit, get_kb
 from .normalize import NormalizedInput, normalize
+from .product import (desc_non_product, desc_product_like, is_product_class,
+                      norm_service_type)
 from .rate import RateSignal
 from .rerank import RerankResult, rerank
 from .retrieve import Exemplar, Retriever, RtxCandidate, get_retriever
@@ -146,6 +148,83 @@ def _apply_rate_guardrails(chosen: str, norm, cands, retriever, category=None):
     return code, note, escalate
 
 
+def _apply_service_type_guardrails(chosen: str, norm, cands, retriever, category=None):
+    """Enforce Amy's SERVICE_TYPE (S/P) flag as a strong prior — switch-or-flag,
+    never a silent override. Returns (rtx_code, note_or_None, force_escalate).
+
+    Design (see product.py): keep CODE and CLASS coupled — we switch the chosen
+    *code* to a product code so J/R/P derives from it; we never stamp class=P on a
+    service code. The flag is ~93% clean, so disagreements route to review.
+
+      P: pick was not a product code ->
+           - description clearly non-product (fee/renewal/...) -> FLAG (bad label)
+           - a rate 'initial' also fires (contradiction) -> FLAG
+           - else switch to a retrieved product candidate; if none, to the
+             category merchandise bucket; if that's missing too -> FLAG.
+      S: pick IS a product code ->
+           - description not product-like -> switch to top non-product candidate
+             (or FLAG if none) — kills the RK-style merchandise over-inference.
+           - description overwhelmingly product-like -> keep it (soft) but FLAG
+             the flag-vs-pick disagreement for review.
+    """
+    st = norm_service_type(getattr(norm, "service_type", None))
+    if st is None:
+        return chosen, None, False
+
+    desc = norm.source_description or ""
+    info = _rtx_lookup(retriever, chosen)
+    chosen_is_product = is_product_class(info.get("rtx_class", ""))
+    note = None
+    escalate = False
+    code = chosen
+
+    if st == "P":
+        if not chosen_is_product:
+            rate = getattr(norm, "rate", None)
+            if desc_non_product(desc):
+                note = ("SERVICE_TYPE=P but description reads non-product "
+                        f"('{desc[:40]}') — possible mislabel, review")
+                escalate = True
+            elif rate is not None and rate.force_initial:
+                note = ("SERVICE_TYPE=P conflicts with an 'initial' service "
+                        "description — review (not forced to merchandise)")
+                escalate = True
+            else:
+                prod_cands = [c for c in cands if is_product_class(c.rtx_class)]
+                if prod_cands:
+                    code = prod_cands[0].rtx_code
+                    note = f"SERVICE_TYPE=P: switched to product code '{code}'"
+                else:
+                    bucket = retriever.category_merchandise_code(
+                        category or info.get("category", ""))
+                    if bucket:
+                        code = bucket
+                        note = ("SERVICE_TYPE=P: no product candidate retrieved -> "
+                                f"category merchandise bucket '{bucket}'")
+                    else:
+                        note = ("SERVICE_TYPE=P but no product code reachable for "
+                                "this category — review")
+                        escalate = True
+        # already a product code -> flag agrees with pick, no-op.
+    elif st == "S":
+        if chosen_is_product:
+            if desc_product_like(desc):
+                note = ("SERVICE_TYPE=S yet pick is merchandise and description is "
+                        "product-like — review (kept pick)")
+                escalate = True
+            else:
+                non_prod = [c for c in cands if not is_product_class(c.rtx_class)]
+                if non_prod:
+                    code = non_prod[0].rtx_code
+                    note = ("SERVICE_TYPE=S: pick was merchandise but description "
+                            f"isn't product-like — switched to service code '{code}'")
+                else:
+                    note = ("SERVICE_TYPE=S but only product candidates retrieved "
+                            "— review")
+                    escalate = True
+    return code, note, escalate
+
+
 def map_row(
     *,
     standalone: str,
@@ -153,6 +232,7 @@ def map_row(
     source_description: str,
     source_class: str | None = None,
     rate: "RateSignal | None" = None,
+    service_type: str | None = None,
     retriever: Retriever | None = None,
     k_rtx: int = 8,
     k_exemplars: int = 6,
@@ -169,6 +249,7 @@ def map_row(
         source_class=source_class,
         kb=kb,
         rate=rate,
+        service_type=norm_service_type(service_type),
     )
 
     # KB rule evaluation — done once, used by retrieve / rerank / jrp.
@@ -193,7 +274,12 @@ def map_row(
 
     # Phase-3 hard guardrails (conservative) — run AFTER rerank so Amy's rules
     # beat an exemplar/LLM pull, but never override an already-correct pick.
+    # Rate/initial first, then SERVICE_TYPE product prior (chained on the code).
     final_code, guard_note, guard_escalate = _apply_rate_guardrails(rr.rtx_code, norm, cands, r, cat.category)
+    final_code, st_note, st_escalate = _apply_service_type_guardrails(final_code, norm, cands, r, cat.category)
+    if st_note:
+        guard_note = (guard_note + "; " + st_note) if guard_note else st_note
+    guard_escalate = guard_escalate or st_escalate
 
     # Look up the chosen RTX code's hierarchy
     rtx_info = _rtx_lookup(r, final_code)

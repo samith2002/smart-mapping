@@ -78,6 +78,7 @@ class Retriever:
     RATE_LOB_BOOST_STRONG = 0.15   # strong 12-mo split -> firm nudge to R/J class
     RATE_LOB_BOOST_WEAK = 0.05     # weak split -> soft nudge
     RATE_INITIAL_BOOST = 0.15      # description says "initial" -> boost Initial codes
+    PRODUCT_BOOST = 0.20           # SERVICE_TYPE=P -> surface product (merchandise) codes
 
     def __init__(
         self,
@@ -192,6 +193,15 @@ class Retriever:
                 init_mask = np.array(["initial" in d for d in descs])
                 boost_amt = boost_amt + np.where(init_mask, self.RATE_INITIAL_BOOST, 0.0)
 
+        # Phase-3 SERVICE_TYPE=P: nudge product (merchandise) codes up so a
+        # granular per-pest-type bucket (FLYING-6-9-1, BIRD-3-9-1, ...) can
+        # surface for the guardrail to pick, instead of always falling back to
+        # the generic category bucket. No-op when the row has no SERVICE_TYPE.
+        if getattr(norm, "service_type", None) == "P":
+            prod_mask = (rtx["rtx_class"].fillna("").astype(str)
+                         .str.strip().str.upper().str.endswith("P").values)
+            boost_amt = boost_amt + np.where(prod_mask, self.PRODUCT_BOOST, 0.0)
+
         tfidf_score = self._norm(tfidf_sims) + boost_amt
         # Per-row embedding score (only the BigQuery top-k_emb have a value).
         emb_score = np.zeros(len(codes), dtype="float64")
@@ -239,6 +249,27 @@ class Retriever:
             ))
         out.sort(key=lambda c: -c.score)
         return out
+
+    def category_merchandise_code(self, category: str | None) -> str | None:
+        """The generic '-9-1' merchandise bucket for a top-level Category.
+
+        Used as the SERVICE_TYPE=P fallback when retrieval surfaces no product
+        candidate: e.g. Pest -> PEST-1-9-1, Termite -> TERM-2-9-1. Built lazily
+        from the live catalog so it stays in sync. Returns None if the category
+        has no merchandise bucket (-> the guardrail FLAGs instead of guessing).
+        """
+        cache = getattr(self, "_merch_by_cat", None)
+        if cache is None:
+            df = self.ds.rtx
+            cls = df["rtx_class"].astype(str).str.upper().str.strip()
+            code = df["rtx_code"].astype(str).str.upper()
+            merch = df[cls.str.endswith("P") & code.str.contains("-9-1")]
+            cache = {}
+            for _, r in merch.iterrows():
+                cat = str(r.get("category") or "").strip()
+                cache.setdefault(cat, str(r["rtx_code"]))  # first wins (PEST-1-9-1 before -9-2)
+            self._merch_by_cat = cache
+        return cache.get(str(category or "").strip())
 
     # ------------------------------------------------------------------
     # KB boost computation — returns an additive array + per-row labels, so the

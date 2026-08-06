@@ -29,6 +29,7 @@ class NormalizedInput:
     suffix_tag: str | None = None
     family_stem: str | None = None
     rate: RateSignal | None = None      # Phase-3 12-mo Job/Initial/Contract signal
+    service_type: str | None = None     # Phase-3 SERVICE_TYPE flag: 'S'/'P' or None
 
 
 _NONWORD = re.compile(r"[^a-z0-9\s\-]+")
@@ -67,6 +68,7 @@ def normalize(
     source_class: str | None = None,
     kb: StandaloneKB | None = None,
     rate: RateSignal | None = None,
+    service_type: str | None = None,
 ) -> NormalizedInput:
     standalone_lc = (standalone or "").lower()
     if kb is None:
@@ -93,6 +95,7 @@ def normalize(
         suffix_tag=_detect_suffix(src),
         family_stem=_family_stem(src),
         rate=rate,
+        service_type=service_type,
     )
 
 

@@ -44,6 +44,20 @@ def _rate_from_row(row: dict, desc: str):
                       contract=pick("contract"), count=pick("count"))
 
 
+# Phase-3 SERVICE_TYPE (S/P) is OPTIONAL too — only the Phase-3 inputs carry it.
+# Absent -> None -> the product path is a full no-op for that row.
+_SERVICE_TYPE_COLS = ("SERVICE_TYPE", "Service_Type", "service_type", "Service Type")
+
+
+def _service_type_from_row(row: dict):
+    for k in _SERVICE_TYPE_COLS:
+        if k in row:
+            v = row.get(k)
+            if v is not None and str(v).strip() != "":
+                return v
+    return None
+
+
 DEMO_CASES = [
     ("greg",    "MSQ-2", "Vehicle Mounted Adulticide Application", None),
     ("greg",    "INM-2", "Initial Vehicle Mounted Adulticide Application", None),
@@ -157,9 +171,11 @@ def cmd_batch(args):
             cls = (row.get("source_class") or row.get("class")
                    or row.get("Class") or None)
             rate = _rate_from_row(row, desc)
+            service_type = _service_type_from_row(row)
             try:
                 m = map_row(standalone=standalone, source_code=code,
                             source_description=desc, source_class=cls, rate=rate,
+                            service_type=service_type,
                             retriever=r, use_exemplars=not args.no_exemplars)
                 out_row = m.to_row()
                 # Carry per-row token usage for the audit (not written to the
