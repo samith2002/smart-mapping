@@ -35,6 +35,19 @@ def test_desc_cues():
     assert not desc_product_like("Quarterly Maintenance Service")
 
 
+def test_accounting_veto_cues():
+    # v13: accounting adjustments mislabeled P must hit the veto -> FLAG, not force
+    for d in ("Customer Refund", "Account Credit", "Loyalty Discount", "Write-Off", "Writeoff"):
+        assert desc_non_product(d), d
+
+
+def test_P_refund_flags_not_forced_to_merchandise():
+    # the Russell's "Customer Refund" (flag=P) regression -> must FLAG, keep code
+    n = _n("Customer Refund", "P")
+    code, note, esc = _apply_service_type_guardrails("PEST-1-5-1", n, [], get_retriever(), "Pest")
+    assert code == "PEST-1-5-1" and esc and "non-product" in note.lower()
+
+
 # ---- guardrail ------------------------------------------------------------
 _C = lambda code, desc, cls, cat="": types.SimpleNamespace(
     rtx_code=code, rtx_description=desc, rtx_class=cls, category=cat)

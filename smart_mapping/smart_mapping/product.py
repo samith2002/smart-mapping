@@ -27,8 +27,9 @@ import re
 # just rebuild the keyword-inference bug on the other side). Kept deliberately
 # narrow: unambiguous non-product accounting/service terms only.
 _NON_PRODUCT_DESC = re.compile(
-    r"\b(fee|renewal|account|charge|deposit|labou?r|inspection|estimate|"
-    r"service call|finance|interest|adjustment|late|nsf|surcharge)\b", re.I)
+    r"\b(fee|renewal|account|charge|chargeback|deposit|labou?r|inspection|"
+    r"estimate|service call|finance|interest|adjustment|late|nsf|surcharge|"
+    r"refund|credit|discount|write.?off)\b", re.I)
 
 # A flag=S row whose description matches this is overwhelmingly product-like —
 # the "soft" allow-through (keep merchandise but still flag the disagreement).
