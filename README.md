@@ -1,509 +1,372 @@
 # Smart Mapping
 
-Automated service-code normalization for RTX acquisitions — a **hybrid pipeline** that maps each acquired company's service codes to RTX's canonical codebook using deterministic rules, retrieval (RAG), and an LLM.
+Automated service-code normalisation for Rentokil-Terminix (RTX) acquisitions. Each acquired company (a *standalone*) bills against its own service-code list; Smart Mapping maps every one of those codes to exactly one code in the RTX canonical catalogue (~885 codes, each with a Category / Product Group / Service Line hierarchy and a Job / Recurring / Product class), explains the choice, and routes the rows it is not sure about to a human.
+
+It is a **hybrid engine**: deterministic rules, lexical + semantic retrieval, and a Gemini re-ranker each do the part they are good at, and a composite confidence score gates human review.
+
+> **Rules ADVISE → Retrieval supplies OPTIONS → the LLM DECIDES → Confidence GATES a human.**
+
+The detailed architecture write-up for reviewers lives in `Smart_Mapping_Knowledge_Transfer.docx` (shared separately); this README is the engineer's map of the repository.
 
 ---
 
-## The problem
+## Contents
 
-RTX is a parent company that grows by acquiring small pest-control companies ("standalones" — Greg, Cooper, Assured, Holders, Schendel, …). Each standalone codes its services differently:
+1. [What it produces](#1-what-it-produces)
+2. [Architecture](#2-architecture)
+3. [The pipeline, step by step](#3-the-pipeline-step-by-step)
+4. [Knowledge sources](#4-knowledge-sources)
+5. [Phase 3 signals: rate split and SERVICE_TYPE](#5-phase-3-signals-rate-split-and-service_type)
+6. [Data model](#6-data-model)
+7. [Repository layout](#7-repository-layout)
+8. [Running it locally](#8-running-it-locally)
+9. [Deployment and operations (client tenant)](#9-deployment-and-operations-client-tenant)
+10. [The rule-document compiler](#10-the-rule-document-compiler)
+11. [Quality and evaluation](#11-quality-and-evaluation)
+12. [Known limitations and roadmap](#12-known-limitations-and-roadmap)
+13. [Configuration reference](#13-configuration-reference)
+
+---
+
+## 1. What it produces
+
+For an input such as
 
 ```
-MSQ-2          "Vehicle Mounted Adulticide Application"
-TT BAIT C      "Termite Trelona Bait Curative"
-BB CHEM 1X     "Bed Bug Chemical - 1 Time"
+TQA-M        "TQA Monthly Service"                      (Schendel)
+INM-2        "Initial Vehicle Mounted Adulticide"       (Greg)
+CIIC         "COPESAN - INT INSECT CONTROL"             (Holders)
 ```
 
-RTX reporting can't roll up until every one of these is normalized to the **single RTX codebook** (~885 official codes), each with its hierarchy: **Category → Product Group → Service Line → J/R/P** (Job / Recurring / Product).
+the engine emits, per row: the chosen RTX code and description, its hierarchy, the J/R/P class, a confidence score, a pattern tag, a plain-English rationale, the knowledge-base rules that fired and any drift alternative. The batch deliverable is a three-sheet workbook:
 
-This was done by hand, one row at a time. Smart Mapping automates it — **auto-maps what's clear, queues what's uncertain, and surfaces a rationale for every decision.**
+| Sheet | Rows | Purpose |
+|---|---|---|
+| **Mapped** | every input row | the decision plus `needs_review` and the rationale |
+| **Needs Review** | escalated rows only | what the analyst must adjudicate |
+| **Candidates** | escalated rows only | the top-8 retrieved codes with scores, the chosen one starred |
 
----
-
-## How it works — the 8-step pipeline
-
-A source row (`standalone`, `code`, `description`) flows through:
-
-| # | Step | What it does |
-|---|------|--------------|
-| 1 | **Normalize** | Clean text; expand abbreviations via the glossary (`TT → "termite trelona bait"`). |
-| 2 | **Consult KB** | Match the row against universal + tenant YAML rules; collect hints, boosts, drift alternatives. |
-| 3 | **Pin Category** | Lock the top-level RTX bucket (Pest / Termite / Lawn / Hygiene / Home & Bldg / Other) to shrink the search. |
-| 4 | **Retrieve** | **Hybrid:** TF-IDF ∪ embeddings over the RTX catalog (KB boosts applied) + nearest labeled exemplars. |
-| 5 | **LLM Re-rank** | Gemini reads the ~12-candidate shortlist + rules + exemplars and picks one, with a rationale. |
-| 6 | **Classify J/R/P** | Job / Recurring / Product, from the chosen code's RTX class, KB hint, or keyword fallback. |
-| 7 | **Confidence** | Composite 0–1 score from every stage's decisiveness; low scores are flagged for review. |
-| 8 | **Emit** | Output code + hierarchy + J/R/P + confidence + pattern tag + fired rules + rationale. |
-
-> **Rules ADVISE → the LLM DECIDES → the confidence score decides if a HUMAN reviews.**
+In cloud mode the same rows are appended to BigQuery (one immutable row per code, one summary row per run with token totals and an estimated cost).
 
 ---
 
-## Three knowledge sources
+## 2. Architecture
 
-| Source | What it is | Role |
-|--------|-----------|------|
-| **RTX Catalog** (`RTX_TERM_Reference_sheet.xlsx`) | ~885 official codes + hierarchy | Source of truth — every output must be a real RTX code. |
-| **Exemplars** (the labeled `*_prod_mappings` / dev files) | ~1,000+ past mappings across standalones | Retrieved by similarity — "what did we map before?" |
-| **Knowledge Base** (`kb/*.yaml`) | Analyst rules & pins, distilled | The playbook behind the mappings. |
+![GCP architecture](docs/figures/hld_gcp_architecture.png)
 
-The LLM never sees all of this at once. For each row we assemble a small **one-page brief** (the candidate shortlist + a few similar past mappings + matching rules) and hand it to Gemini.
+Everything runs inside the client's Google Cloud project. Analysts interact through files in one Cloud Storage bucket; two Eventarc-triggered Cloud Functions turn uploads into Cloud Run Job executions; the job calls Vertex AI (embeddings and Gemini) and BigQuery (vector search), and writes a workbook back to the bucket plus audit rows to BigQuery.
+
+| Component | Service | Role |
+|---|---|---|
+| `smart-mapping-job` | Cloud Run Job | the mapping pipeline (`cli.py batch --cloud`); 1 vCPU / 2 GiB, task timeout 8 h, max retries 0 |
+| `smart-mapping-compile-job` | Cloud Run Job | rule-document → KB compiler (`cli.py compile --cloud`); same image; max retries 0 |
+| `smart-mapping-autotrigger` | Cloud Function (2nd gen) + Eventarc | `unmapped/*.xlsx` upload → runs the mapping job (idempotent via `_triggers/` markers) |
+| `smart-mapping-rules-trigger` | Cloud Function (2nd gen) + Eventarc | `rules/<tenant>_rules.docx` upload → runs the compile job, never with `--apply` |
+| `gs://smart-mapping-engine` | Cloud Storage | single bucket: `kb/ kb_staging/ input/ unmapped/ rules/ output/ output/runs/ _triggers/` |
+| `smart_mapping` dataset | BigQuery | `code_vectors` (RAG index) + `mapping_runs` / `mapping_results` / `mapping_adjudications` + two views |
+| Gemini re-ranker | Vertex AI via `google-genai` | `gemini-3-flash-preview` on the **global** endpoint, strict JSON, retries with backoff |
+| Embeddings | Vertex AI | `text-embedding-005`, 768-d, L2-normalised |
+| Image | Artifact Registry | built locally with Docker and pushed (Cloud Build is not permitted for the deploying account) |
+
+**Where the HLD drawing differs from what is deployed:** Cloud Build is drawn but not used; the scheduled "analyst reviewed mapper" sync and the embeddings-update trigger are designed but not deployed (`refresh_vectors.py` is run by hand); the audit schema is the normalised four-table design, not one flat table.
+
+### Operating loops
+
+![Operating loops](docs/figures/fig_e_operating_loops.png)
+
+Data changes (`kb/`, `input/`) take effect on the next run with no rebuild, because the job syncs both prefixes from the bucket at start-up. Code changes need a new image tag.
 
 ---
 
-## Hybrid retrieval (RAG)
+## 3. The pipeline, step by step
 
-Step 4 combines two complementary search methods, then takes their **union**:
+![One row through the engine](docs/figures/fig_a_row_journey.png)
 
-- **TF-IDF (lexical)** — matches rare shared words. Great when source and RTX use the same vocabulary (`trelona`, `curative`); blind when they say the same thing with different words.
-- **Embeddings (semantic, Gemini `gemini-embedding-001` + FAISS)** — matches *meaning*. Catches `"one-time exclusion" ≈ "exclusion - corrective"` even with zero shared words.
+Entry point: `map_row()` in `smart_mapping/smart_mapping/pipeline.py`. The per-module LLD drawn by the team is at `docs/figures/lld_module_flow.png`.
 
-**Why union, not score-max:** forcing both methods to share 8 slots makes embeddings *displace* good TF-IDF hits. The union keeps **every** TF-IDF hit and **adds** the embedding hits.
+| # | Step | Module | What happens |
+|---|---|---|---|
+| 1 | **Normalize** | `normalize.py` | lower-case and clean the description; expand abbreviations from the universal + tenant glossary (longest key first, whole-word); detect code prefix (`IN`, `OS`, `ESR`, `PP`, `A-`), suffix (`CB`, `CO`, `SE`, `OD`, `QUOTE`) and family stem (`MSQ` for `MSQ-2`) |
+| 2 | **Consult KB** | `kb.py` | evaluate the YAML rules against the code and both raw and expanded text; each hit carries pins, PG / J-R-P hints, retrieval boosts, drift alternatives |
+| 3 | **Pin category** | `category.py` | keyword cues choose Pest / Termite / Home & Bldg Services (priority Termite > H&B > Pest, word-boundary matching); a **soft prior** (+0.20 in retrieval), never a filter |
+| 4 | **Retrieve** | `retrieve.py` | TF-IDF top-8 **∪** embedding top-6 (BigQuery `VECTOR_SEARCH`), identical additive boosts on both, pinned codes force-added; plus the 6 nearest verified exemplars |
+| 5 | **LLM re-rank** | `rerank.py` | Gemini reads the row, matched rules, candidates and exemplars; returns **one** code, a pattern tag, a rationale and a self-rated confidence as strict JSON |
+| 5b | **Guardrails** (Phase 3) | `pipeline.py` | rate "initial" rule, termite-vs-pest check, SERVICE_TYPE product prior; switch to a retrieved code or flag, never override a correct pick; no-op without the columns |
+| 6 | **Classify J/R/P** | `jrp.py` | RTX class of the chosen code > strong rate prior > KB hint > keyword cue; disagreements recorded as conflicts |
+| 7 | **Confidence** | `confidence.py` | weighted composite + pattern modifier; escalate below 0.50, on `gap` / `branch_inconsistent`, on a J/R/P conflict or a guardrail flag |
+| 8 | **Emit** | `pipeline.py`, `cli.py`, `analyst_review.py` | result dataclass → workbook, progress log, GCS, BigQuery |
 
-> Recall@8 (does the correct code reach the LLM?): **TF-IDF 77% → Hybrid 82%** (+10 codes recovered, 0 lost).
+### Hybrid retrieval by union
 
-Embeddings are computed once and cached locally under `.embcache/`.
+![Hybrid retrieval](docs/figures/fig_b_hybrid_retrieval.png)
+
+Score-max fusion displaced good lexical hits to make room for semantic ones. Union only ever adds candidates: recall of the correct code in the shortlist rose from **77% to 82%** (+10 rows, 0 lost). If the embedding call fails for any reason the engine degrades to TF-IDF-only and keeps running.
+
+| Boost | Amount | Trigger |
+|---|---|---|
+| `SUGGEST_BOOST` | +0.40 | a rule's `pin_rtx_code` |
+| `PREFIX_BOOST` | +0.20 | a rule's `boost_rtx.code_prefix` |
+| `KEYWORD_BOOST` | +0.10 | each `prefer_rtx_with_keyword` term in the RTX description |
+| `PG_PRIORITY_BOOST` | +0.08, −10 % per rank | `boost_pg_priority` |
+| `CATEGORY_BONUS` | +0.20 | candidate is in the pinned category |
+| `RATE_LOB_BOOST` | +0.15 strong / +0.05 weak | Phase 3: class matches the rate-implied J or R |
+| `RATE_INITIAL_BOOST` | +0.15 | Phase 3: description says "initial", candidate is an Initial code |
+| `PRODUCT_BOOST` | +0.20 | Phase 3: `SERVICE_TYPE = P`, candidate class ends in P |
+
+### Decision authority and escalation
+
+![Decision authority](docs/figures/fig_c_decision_authority.png)
+
+The re-ranker runs with temperature 0.1, JSON output, a 120 s per-request timeout and five retries with exponential backoff on HTTP 429 / 503 / 504 or a client timeout. Replies are parsed incrementally (first JSON object containing `rtx_code` wins) because the model occasionally emits a second object; a greedy regex once silently errored 20 of 81 rows.
+
+Confidence weights: exemplar consensus 0.40 · LLM self-rating 0.25 · retrieval strength 0.15 · category 0.10 · J/R/P consistency 0.10, then a pattern modifier (`family_inheritance` +0.05, `analyst_drift` −0.05, `branch_inconsistent` −0.15, `default_bucket` −0.20, `gap` −0.25).
 
 ---
 
-## The knowledge base — pins vs exemplars
+## 4. Knowledge sources
 
-Both are the analyst's knowledge at two different levels:
+| Source | File | Role |
+|---|---|---|
+| **RTX catalogue** | `input/RTX_TERM_Reference_sheet.xlsx` | source of truth, ~885 codes; the loader tolerates the client's tab renames and header-row drift and raises on a mis-parse |
+| **Exemplars** | `input/prod_mappings.xlsx` (+ `input/reviewed_mappings.xlsx`) | verified mappings: Greg 472, Cooper 446, any `<tenant>_prod_mappings` sheet (JP Pest 379), analyst-approved corrections. Hierarchy is re-derived from the live catalogue so stale copies never reach the prompt |
+| **Knowledge base** | `smart_mapping/kb/universal/`, `smart_mapping/kb/<tenant>/` | YAML rules; universal applies everywhere, tenant overrides and extends |
 
-- **Exemplar** — a *raw* past mapping (`TT BAIT C-COM → TERM-2-6-208`), retrieved by similarity.
-- **Pin** — the *generalized rule* behind it (`TT + bait + curative → TERM-2-6-208`), which covers every variant and even unseen codes.
-
-Pins **advise** (boost retrieval, hint the LLM); they don't hard-replace the LLM's decision. The balance shifts as we learn a tenant: a brand-new standalone leans on universal rules + the LLM; as we capture its patterns, accuracy climbs and fewer rows need review.
-
-### KB layout
+### KB layout and rule shape
 
 ```
 kb/
-├── universal/                 # applies to every standalone
-│   ├── aliases.yaml           # RTX catalog duplicates (SENT RENEWAL == TERM-2-6-97)
-│   ├── disambiguation.yaml    # contract→Recurring, special→Job, renewal→Recurring, …
-│   └── how_to.yaml            # global glossary + J/R/P class rules
-└── <tenant>/                  # e.g. holders/, schendel/
-    ├── glossary.yaml          # tenant-specific abbreviations
-    ├── code_patterns.yaml     # family/modality rules (suggest a code, boost, pin a PG/JRP)
-    └── defaults.yaml          # default buckets for accounting/non-service rows
+├── universal/
+│   ├── how_to.yaml           # glossary + abbreviations + class rules (bb→bed bug, Maintenance→R, 1x→J)
+│   ├── frequency.yaml        # "monthly" general pest → PC MONTHLY etc., guarded against pest-specific families
+│   ├── disambiguation.yaml   # contract/-C → R, special/-S → J, renewal → R, animal trapping → Wildlife
+│   └── aliases.yaml          # catalogue duplicates (SENT RENEWAL ⇔ TERM-2-6-97)
+└── <tenant>/                 # 13 tenants today; a folder holds only the files it needs
+    ├── code_patterns.yaml    # source-code families and what they imply
+    ├── defaults.yaml         # accounting / non-service buckets
+    └── glossary.yaml         # tenant-only abbreviations
 ```
 
-A rule can: suggest an RTX code (`pin_rtx_code`), boost a code prefix or keyword, prefer a product group, set J/R/P, or flag a **drift alternative** (a more specific code than the historical convention).
+```yaml
+- name: tqa_frequency_monthly
+  matches:
+    source_code_prefix: "TQA"
+    and_desc_contains: "monthly"
+  prefer_rtx_with_keyword: ["monthly"]
+  pin_pg: "General Pest"
+  pin_jrp: R
+```
 
-### Analyst intake — plain-English rules (S / M / L)
+Predicates: `source_code_prefix / _suffix / _regex`, `desc_contains / _any / _all`, `exclude_if_desc_contains`, `exclude_if_source_code_prefix`, plus `matches_any` / `matches_all` and `sub_rules`. Unknown predicates **fail closed**. Actions: `pin_rtx_code`, `pin_pg`, `pin_jrp`, `boost_rtx.code_prefix`, `prefer_rtx_with_keyword`, `boost_pg_priority`, `drift_alternative` + `drift_note`.
 
-A new standalone's rules are collected from the analyst as a **plain-English document** (no RTX codes needed — the analyst describes *what kind of service* each code is; the engine resolves the exact code). Each intake doc has three parts:
-
-1. **Company profile** (one row): `Standalone · Input codes · Major line(s) of business · Majority Category · Majority Product Group(s) · Majority Service Line(s) · Company-specific abbreviations? · Tier · Notes`
-2. **Company-specific abbreviations** — only this company's shorthand (universal terms like `bb`/`pc`/`msq` are already known).
-3. **Mapping rules** — one plain-English line per rule, e.g. *"When the code is a Trelona bait that's curative, it's a recurring termite (Subterranean) service."* Use a **family hint** (Product Group + recurring/one-time) when the exact code isn't known; only name an RTX code for arbitrary business mappings.
-
-The doc is then compiled into the tenant's `kb/<tenant>/` YAML — abbreviations → `glossary.yaml`, rules → `code_patterns.yaml` / `defaults.yaml` — then validated and back-tested before going live.
-
-**Effort scales by tier** (most patterns collapse into a few families; rules are added iteratively from the review queue, not all up front):
-
-| Tier | Example | Input codes | Standalone-specific rules | Analyst effort |
-|------|---------|------------:|--------------------------:|----------------|
-| **Small (S)** | O'Connor | ~76 | ≤ ~10 | under 1 hr |
-| **Medium (M)** | Knoxville / Holders | ~90–160 | ~8–20 | 1–3 hrs |
-| **Large (L)** | Schendel | ~220 | ~20–47 | 4–6 hrs |
-
-Worked example docs (plain English, one per tier): `observations/Rules_{S,M,L}_*.docx`.
+**Pins are a scalpel.** Hand-authored code pins exist only where a human-mapped sheet made the answer visible. An over-broad pin once captured an Exclusion row that retrieval alone had right, and with good retrieval fewer pins are needed. The compiler (section 10) structurally cannot emit a code pin.
 
 ---
 
-## Repository structure
+## 5. Phase 3 signals: rate split and SERVICE_TYPE
 
-The repo is **self-contained** — clone it, point at a GCP project, and it runs.
+Phase 3 (from July 2026) onboards twenty acquired brands. Their export carries two extra signals. Both are **optional**: when the columns are absent the whole path is skipped and earlier standalones produce byte-identical output.
+
+**Rate split** (`rate.py`): `Job_Rate`, `Initial_Rate`, `Contract_Rate` are proportions summing to ~1 (not flags), with `Total_records_over_12_months`. Dominant = argmax; Contract → R, Job or Initial → J (Initial is a *kind* of Job). A dominant share ≥ 0.80 is "strong". `force_initial` is true when the description says "initial" and not "no initial". Effects: retrieval boosts, a SERVICE-TYPE HISTORY block in the prompt, a J/R/P prior with conflict detection, and Guardrail 1 after re-rank (switch to a retrieved Initial code; Pest fallback `PEST-1-1-1`; Termite needs a termite Initial or is flagged; termite → `PEST-` is always flagged).
+
+**SERVICE_TYPE** (`product.py`): `S` or `P` per code. Treated as a strong prior with a disagreement flag, not an override, because it is ~93 % clean. Guardrail 2: `P` with a service pick → switch to a retrieved product-class code, else the category merchandise bucket (`PEST-1-9-1`; Termite has none → flag); fee/renewal-style descriptions or an "initial" conflict → flag. `S` with a merchandise pick → switch to a service code, or keep-and-flag when the description is overwhelmingly product-like. Code and class stay coupled: the engine switches the *code* and lets J/R/P derive from it.
+
+Input columns recognised by `cli.py batch`: `service_code | source_code | code | Service Code | Service`, `description | Description | source_description`, optional `class | Class | source_class`, optional `standalone`, and the Phase-3 columns above (`SERVICE_TYPE` also as `Service_Type` / `service_type` / `Service Type`).
+
+---
+
+## 6. Data model
+
+![BigQuery audit schema](docs/figures/fig_d_data_model.png)
+
+DDL in `smart_mapping/sql/audit_schema.sql`, writers in `gcp/bq_audit.py`. Engine output is append-only; human decisions live in `mapping_adjudications`; `v_current_mappings` returns the latest run's results with the approved code substituted when one exists. Never de-duplicate the base tables: filter by the latest `run_id` per standalone or use the views. `code_vectors` (~885 × 768-d) is refreshed incrementally by `gcp/refresh_vectors.py`.
+
+Bucket layout (`gs://smart-mapping-engine`): `kb/<tenant>/` live KBs · `kb_staging/<tenant>/` compiler output awaiting promotion · `input/` catalogue, exemplars, reviewed mappings · `unmapped/` files to map (upload = run) · `rules/` analyst rule docs · `output/` latest workbook per input name + `output/runs/<run_id>.mapped.xlsx` immutable archive · `_triggers/` idempotency markers.
+
+---
+
+## 7. Repository layout
 
 ```
-smart mapping/                        (repo root)
-├── README.md
-├── Dockerfile                        # containerize for Cloud Run
-├── cloudbuild.yaml                   # build image -> Artifact Registry
-├── trigger/                          # Eventarc -> Cloud Run Job auto-trigger (Cloud Function 2nd gen)
-├── input/                            # reference data (tracked; also lives in the data bucket)
-│   ├── RTX_TERM_Reference_sheet.xlsx      # the RTX catalog (source of truth)
-│   ├── prod_mappings.xlsx                 # Greg + Cooper exemplars (verified)
-│   └── <standalone>_unmapped.xlsx         # standalone source files to map
-├── accuracy/                         # per-standalone accuracy reports (xlsx, tracked)
-├── observations/                     # findings & analyst-review workbooks (tracked)
-└── smart_mapping/                    # the project
-    ├── cli.py                        # entry point: map / demo / batch [--cloud]
+smart mapping/
+├── README.md · CLAUDE.md · progress.md     # this file, lean project memory, detailed reference
+├── Dockerfile · cloudbuild.yaml            # image build (context = repo root; cloudbuild.yaml kept for reference)
+├── docs/figures/                           # diagrams used in this README and the KT document
+├── input/                                  # catalogue, exemplars, standalone inputs (tracked)
+├── accuracy/ · observations/               # comparison reports, business follow-ups
+├── trigger/                                # Cloud Functions: on_file, on_rules_doc, on_catalog_update (+ tests)
+└── smart_mapping/                          # the deployable unit
+    ├── cli.py                              # map / demo / batch / compile
     ├── requirements.txt
-    ├── kb/                           # the knowledge base (YAML; also in the data bucket)
-    │   ├── universal/                #   aliases · disambiguation · how_to · frequency
-    │   └── <tenant>/                 #   per-tenant rules (greg, holders, schendel, …)
-    ├── outputs/                      # generated mappings (xlsx, tracked)
-    └── smart_mapping/                # the package
-        ├── data.py                   # loads catalog + exemplars (env-overridable dir)
-        ├── glossary.py               # structural prefix/suffix tags
-        ├── kb.py                     # KB loader + rule matcher (env-overridable dir)
-        ├── normalize.py              # Step 1
-        ├── category.py               # Step 2
-        ├── retrieve.py               # Step 4 — hybrid TF-IDF ∪ embeddings
-        ├── rerank.py                 # Step 5 — Gemini re-rank (Vertex AI)
-        ├── jrp.py                    # Step 6
-        ├── confidence.py             # Step 7
-        ├── pipeline.py               # Step 8 — wires steps, emits MappingResult
-        └── gcp/                      # GCP adapters
-            ├── config.py             #   central env-driven settings
-            ├── vertex_embeddings.py  #   Vertex AI embeddings
-            ├── bq_vectors.py         #   BigQuery vector store (VECTOR_SEARCH)
-            ├── build_vectors.py      #   one-time: embed catalog -> code_vectors
-            └── storage_io.py         #   GCS read/write + BigQuery audit + KB/input sync
+    ├── kb/                                 # knowledge base YAML (universal + 13 tenants)
+    ├── sql/audit_schema.sql
+    ├── tests/                              # pytest (compiler, parsing, rate, product, category, catalogue load, …)
+    ├── outputs/                            # generated workbooks (tracked for reproducibility)
+    └── smart_mapping/                      # the package
+        ├── data.py · normalize.py · glossary.py · category.py · kb.py
+        ├── retrieve.py · rerank.py · jrp.py · confidence.py
+        ├── rate.py · product.py · pipeline.py · analyst_review.py
+        └── gcp/  config.py · vertex_embeddings.py · bq_vectors.py · bq_audit.py
+                  storage_io.py · build_vectors.py · refresh_vectors.py · compile_rules.py
 ```
 
-> `input/`, `accuracy/`, `observations/`, `smart_mapping/outputs/`, and the `kb/`
-> are tracked so a teammate can run and reproduce on a fresh clone. `.env` and
-> the generated `.pptx` are git-ignored. See **Deployment on GCP** below for the
-> cloud architecture.
+| Module | Responsibility |
+|---|---|
+| `pipeline.py` | wires the eight steps for one row; Phase-3 guardrails; `MappingResult`; per-step trace |
+| `cli.py` | commands; batch loop; workbook, GCS and BigQuery output; optional-column parsing |
+| `retrieve.py` | TF-IDF indexes, embedding union, boost array, exemplar retrieval, merchandise-bucket lookup |
+| `rerank.py` | prompt assembly, Gemini call with retries, robust JSON parsing, token capture |
+| `kb.py` | YAML loading, layered glossary, rule matcher, aliases |
+| `data.py` | drift-tolerant catalogue loader; exemplar corpus union; hierarchy re-derivation |
+| `jrp.py` / `confidence.py` / `category.py` / `normalize.py` | steps 6, 7, 3, 1 |
+| `rate.py` / `product.py` | Phase-3 signal parsing and product-class helpers |
+| `analyst_review.py` | the three-sheet workbook |
+| `gcp/compile_rules.py` | rule-doc compiler: coverage oracle, Gemini extraction, validation, backtest, YAML emission, staging |
+| `gcp/config.py` | env-driven configuration and the cost estimate |
+| `gcp/vertex_embeddings.py` · `gcp/bq_vectors.py` · `gcp/bq_audit.py` · `gcp/storage_io.py` | Vertex, BigQuery and GCS adapters |
 
 ---
 
-## Setup (local)
+## 8. Running it locally
 
 ```bash
 cd smart_mapping
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# Auth: the AI (Vertex) and data (BigQuery/GCS) use Google IAM — no API key.
-gcloud auth application-default login
-export GCP_PROJECT=smart-mapping-engine
+gcloud auth application-default login          # IAM auth; no API keys anywhere
+export GCP_PROJECT=<project with Vertex AI + the smart_mapping dataset>
+export GEMINI_MODEL=gemini-3-flash-preview GEMINI_LOCATION=global
+
+python cli.py demo -v                                   # canonical rows end to end
+python cli.py map --standalone schendel --code "TQA-M" --desc "TQA Monthly Service" -v
+python cli.py batch ../input/oconnor_unmapped.xlsx --standalone oconnor            # → outputs/<name>.xlsx
+python cli.py batch ../input/greg_unmapped.xlsx --standalone greg --no-exemplars   # fair test: Greg IS the exemplar corpus
+python -m pytest tests -q
 ```
 
-All reference data already lives in `input/` — no extra files to supply. The
-pipeline calls **Vertex AI** (embeddings + Gemini) and **BigQuery** (vector
-search) using your Application Default Credentials.
+Reference data is in `input/`; the KB is in `kb/`. Retrieval needs BigQuery `code_vectors` to exist in the target project (`python -m smart_mapping.gcp.build_vectors` loads it once); without it the engine runs TF-IDF-only.
+
+> `smart_mapping/.env` is git-ignored and must never be committed. `.env.example` is stale (it still names `gemini-2.5-flash`, which was retired on Vertex AI on 16 Oct 2026); set `GEMINI_MODEL` as above.
 
 ---
 
-## Usage
+## 9. Deployment and operations (client tenant)
 
-**Map a single row:**
+Project `bidata-sharedus-dev`, region `us-central1`, runtime service account `atlasdq-datacolor`. It is a shared client project: stay within the Smart Mapping resources, no destructive operations, one approved change at a time.
 
-```bash
-python cli.py map --standalone schendel \
-  --code "TT BAIT C - COM" \
-  --desc "Termite Trelona Bait Curative - Commercial" -v
-```
-
-**Run the canonical demo cases:**
+**Run a batch**
 
 ```bash
-python cli.py demo
+# automatic: upload the file
+gsutil cp <tenant>_unmapped.xlsx gs://smart-mapping-engine/unmapped/
+
+# manual
+gcloud run jobs execute smart-mapping-job --region us-central1 --project bidata-sharedus-dev \
+  --args="batch,gs://smart-mapping-engine/unmapped/<tenant>_unmapped.xlsx,--standalone,<tenant>,--cloud,--run-id,<tenant>-newhier-1"
+# add ,--trace to log every step per row
 ```
 
-**Batch-map a standalone** — accepts an `.xlsx` (e.g. an `input/` source file with
-`service_code, description, active` columns) or a `.csv`:
+Outputs: `gs://smart-mapping-engine/output/<name>.mapped.xlsx` (latest) and `output/runs/<run_id>.mapped.xlsx` (archive); BigQuery `mapping_results` + `mapping_runs`.
+
+**Release a code change** (data changes need none of this)
 
 ```bash
-python cli.py batch ../input/oconnor_unmapped.xlsx --standalone oconnor
+docker build -f Dockerfile -t us-central1-docker.pkg.dev/bidata-sharedus-dev/cloud-run-source-deploy/smart-mapping-pipeline:v14 .
+docker push   us-central1-docker.pkg.dev/bidata-sharedus-dev/cloud-run-source-deploy/smart-mapping-pipeline:v14
+gcloud run jobs update smart-mapping-job --region us-central1 --project bidata-sharedus-dev \
+  --image us-central1-docker.pkg.dev/bidata-sharedus-dev/cloud-run-source-deploy/smart-mapping-pipeline:v14 \
+  --update-env-vars GIT_SHA=$(git rev-parse --short HEAD)
 ```
 
-The final result is written to `smart_mapping/outputs/<name>.xlsx` (a CSV is used
-during the run for the live `*.progress.log`, then converted). Output columns:
-`rtx_code, rtx_description, category, product_group, service_line, jrp, confidence,
-pattern, escalate, rationale, rules_fired, drift_alternative`.
+The live job runs tag **v13**. Keep the mapping job and the compile job on one tag.
+
+**Triggers** (`trigger/`): `on_file` gates on prefix `unmapped/` + `.xlsx`, derives the standalone from the file name, validates it against existing `kb/` folders, claims a `_triggers/<name>#<generation>` marker (Eventarc is at-least-once) and executes the job. `on_rules_doc` gates on `rules/` + `<tenant>_rules.docx` and runs the compile job without `--apply`. `on_catalog_update` exists in code for the vectors job but is not deployed. There is no per-file opt-in flag today: any `unmapped/*.xlsx` upload starts a billable run.
+
+**Useful queries**
+
+```sql
+SELECT standalone, run_id, n_rows, n_escalated, avg_confidence, est_cost_usd, duration_secs, gemini_model, engine_sha
+FROM `bidata-sharedus-dev.smart_mapping.v_latest_runs` ORDER BY started_at DESC;
+
+SELECT rule, COUNT(*) n FROM `bidata-sharedus-dev.smart_mapping.mapping_results`, UNNEST(rules_fired) rule
+WHERE run_id = '<run_id>' GROUP BY rule ORDER BY n DESC;
+```
+
+**Cost tracking.** Every Gemini response's `usage_metadata` (prompt, candidates, *thought* tokens) and every embedding's token count are summed per run; `est_cost_usd = tokens × PRICE_*_PER_1M`. It is an estimate: the API never returns cost. Thought tokens bill at the output rate and dominate (~88 % of cost on measured runs).
 
 ---
 
-## Results
+## 10. The rule-document compiler
 
-Measured against analyst / dev-mapped ground truth (full reports in `accuracy/`):
+Analysts describe a standalone in prose (company profile, abbreviations, rules like *"OnGuard is our termite bait line; renewals are recurring"*). `gcp/compile_rules.py` turns that into advisory-grade tenant YAML:
 
-| Standalone | Labeled rows | Exact match | Right family (Category/PG) |
-|-----------|-------------:|------------:|---------------------------:|
-| Holders | 54 | 50% | 72% |
-| Schendel | 197 | 57% | 84% |
-| O'Connor | 72 | 65% | 88% |
+```
+read_doc → count_expected (coverage oracle) → compile_with_gemini (ONE call, Pydantic-parsed JSON)
+→ normalize_compiled → validate (FAIL-CLOSED: PGs must exist in the live catalogue, predicates typed,
+  no contradictions; suspect rules FLAGGED not dropped) → backtest (fire against the tenant's real codes)
+→ emit_yaml → write_out  (kb_staging/<tenant>/ + REPORT.md; --apply refuses to clobber a live KB without --force)
+```
 
-**Schendel growth by layer:** `~24% (no KB) → 43% (+KB rules) → 57% (+fixes & hybrid)`.
-**O'Connor growth:** `39% (cold, no tenant KB) → 65% (+universal frequency rules + O'Connor KB)`.
+The LLM does all extraction, deterministic code does all verification. No `pin_rtx_code` field exists in the compiled model, so a hallucinated code cannot be emitted. The oracle caught Gemini silently dropping two glossary bullets on the first live run; the backtest found five rules that parsed but fired on none of Schendel's 224 codes. Promotion from `kb_staging/` to `kb/` is a deliberate manual step.
 
-The compounding shows: O'Connor started at **39% cold** — far above Holders' cold baseline (~24%) — because universal rules and hybrid retrieval carried forward from earlier standalones.
-
-"Right family" is consistently high (72–88%) — the engine reliably knows *what kind* of service a code is; the remaining gap is fine-grained sub-code choice and arbitrary business mappings (surfaced in `observations/` for the business to adjudicate).
-
-### Where the misses come from
-
-| Failure mode | Share | Meaning | Fix |
-|--------------|------:|---------|-----|
-| Re-rank miss | ~42% | Right code was on the table; LLM mis-picked | Better prompt / surgical pins |
-| Recall miss | ~45% | Right code never retrieved | Hybrid retrieval + KB pins |
+```bash
+python cli.py compile Rules_Schendel.docx schendel --backtest ../input/schendel_unmapped.xlsx   # stages
+python cli.py compile Rules_Schendel.docx schendel --apply [--force]                           # promotes
+```
 
 ---
 
-## Deployment on GCP
+## 11. Quality and evaluation
 
-The pipeline runs entirely on Google Cloud — no external API keys, no FAISS.
-The LLM and embeddings are **Vertex AI**; the vector store and audit trail are
-**BigQuery**; compute is a serverless **Cloud Run Job**.
+Comparisons use five buckets, not exact-or-miss: `EXACT` (same code or alias), `DEFENSIBLE` (same product group and class, different leaf), `SAME_PG_DIFF_JRP`, `REAL_DIFF`. "Effectively aligned" = EXACT + DEFENSIBLE; both strict and effective numbers are always reported. Reports are in `accuracy/`.
 
-### Architecture
+| Standalone | Codes | KB rules | Exact / right-family vs. human sheet |
+|---|---:|---:|---|
+| Holders | 156 | 14 | 50 % / 72 % |
+| Schendel | 224 | 47 | 57 % / 84 % |
+| O'Connor | 76 | 3 | 65 % / 88 % |
+| InspectAll | 119 | 10 | 61 % / 78 % |
+| Greg (no exemplars, no Greg KB) | 473 | 16 | 18 % exact / 63 % right-family; 27 of 29 on rule-covered families with the KB |
 
-```mermaid
-flowchart TB
-    A["Analyst uploads<br/>standalone .xlsx"] -->|1. upload| IN["Cloud Storage<br/>gs://…-input"]
-    IN -->|2. run job| JOB
+The cold baseline rose from 24 % (Holders) to 39 % (O'Connor) to 51 % (InspectAll) as universal rules and retrieval improved: the knowledge compounds.
 
-    subgraph GCP["GCP Project: smart-mapping-engine"]
-      direction TB
-      JOB["Cloud Run Job<br/>smart-mapping-job<br/>(runs as least-priv SA)"]
-      DATA["Cloud Storage<br/>gs://…-data<br/>kb/ + input/ (catalog, exemplars)"]
-      VERTEX["Vertex AI<br/>embeddings + Gemini 2.5 Flash"]
-      BQ["BigQuery<br/>code_vectors (VECTOR_SEARCH)<br/>mappings (audit)"]
-      OUT["Cloud Storage<br/>gs://…-output<br/>mapped .xlsx"]
+Phase-3 brands have no ground truth, so runs are validated on internal signals (class-vs-rate agreement, "initial" rule satisfaction, product-pick inspection, escalation scan), not an accuracy percentage. Six brands have run blind so far with zero row errors; class-vs-rate agreement 94–98 %; the "initial" rule satisfied on every applicable row; escalation from 28 % (Magic, the cleanest) to 73 % (Griffin, driven by 288 blank legacy codes).
 
-      JOB -->|3. sync KB + reference data| DATA
-      JOB -->|4. embed query + rerank| VERTEX
-      JOB -->|5. vector search| BQ
-      JOB -->|6. write xlsx| OUT
-      JOB -->|6. append audit rows| BQ
-    end
-
-    subgraph BUILD["Build / Deploy lane"]
-      direction LR
-      GH["GitHub repo"] --> CB["Cloud Build"] --> AR["Artifact Registry<br/>pipeline:v#"]
-      AR -.->|image| JOB
-    end
-```
-
-### Services
-
-| Layer | GCP service | Role |
-|------|------------|------|
-| Compute | **Cloud Run Job** `smart-mapping-job` | runs the 8-step pipeline (serverless, scales to zero) |
-| AI | **Vertex AI** | `text-embedding-005` (Step 4) + `gemini-2.5-flash` (Step 5) — IAM auth, no key |
-| Vector store + audit | **BigQuery** `smart_mapping` | `code_vectors` (VECTOR_SEARCH) · `mappings` (every result + rationale) |
-| Knowledge + data | **Cloud Storage** `…-data` | `kb/` rules + `input/` (catalog + exemplars) — updatable without a rebuild |
-| Files | **Cloud Storage** `…-input` / `…-output` | uploaded source files / mapped xlsx |
-| Image | **Artifact Registry** + **Cloud Build** | build & store the container |
-| Identity | **IAM** | one least-privilege runtime service account |
-
-### Two cadences — what needs a rebuild
-
-| Action | Rebuild? | How |
-|--------|:--------:|-----|
-| Map a standalone | No | `gcloud run jobs execute smart-mapping-job …` |
-| Edit/add a **KB rule** | No | `gsutil -m rsync -r -d smart_mapping/kb gs://smart-mapping-engine-data/kb` |
-| Update **exemplars** / catalog | No | upload xlsx to `gs://…-data/input/` (catalog also needs the `build_vectors` job) |
-| Change pipeline **Python code** | **Yes** | `gcloud builds submit --config cloudbuild.yaml --substitutions=_TAG=vN .` then `gcloud run jobs update …` |
-
-> **Knowledge lives in the bucket; code lives in the image.** Git is the source
-> of truth for both — publish a change by `rsync`-ing to the data bucket.
-
-### Run a standalone (cloud)
-
-```bash
-# 1. upload the source file
-gsutil cp newco_unmapped.xlsx gs://smart-mapping-engine-input/
-
-# 2. execute the job (reads input + KB + catalog/exemplars from GCS,
-#    writes the mapped xlsx to GCS and audit rows to BigQuery)
-gcloud run jobs execute smart-mapping-job --region us-central1 \
-  --args="batch,gs://smart-mapping-engine-input/newco_unmapped.xlsx,--standalone,newco,--cloud,--run-id,run1"
-
-# 3. results
-gsutil ls gs://smart-mapping-engine-output/        # mapped xlsx
-bq query --use_legacy_sql=false \
-  'SELECT * FROM smart_mapping.mappings WHERE run_id="run1"'   # audit trail
-```
-
-### Auto-trigger on file upload (Eventarc + Cloud Function)
-
-Instead of running the job by hand, an **Eventarc** trigger runs it automatically
-when a file lands in the input bucket. The glue is a small **Cloud Function
-(2nd gen)** in `trigger/` (Eventarc can't execute a Cloud Run *Job* directly, so
-the function calls `run.jobs.run`). **Cloud Scheduler is not needed** — that is
-for time-based runs, not file-drop events.
-
-The job fires only when **all** gates pass:
-
-1. `AUTO_TRIGGER_ENABLED` is true — global kill-switch;
-2. the file ends in `.xlsx`;
-3. the name contains a trigger token (`NAME_TOKENS`, default `unmapped` / `new`);
-4. the object has metadata `autorun=true` — per-file opt-in (`REQUIRE_AUTORUN`).
-
-The standalone name is derived from the file name (`holders_unmapped.xlsx → holders`).
-
-**Deploy** (one command builds the function *and* creates the Eventarc trigger):
-
-```bash
-SA=smart-mapping-runtime@smart-mapping-engine.iam.gserviceaccount.com
-gcloud projects add-iam-policy-binding smart-mapping-engine --member="serviceAccount:$SA" --role="roles/run.developer"
-gcloud projects add-iam-policy-binding smart-mapping-engine --member="serviceAccount:$SA" --role="roles/eventarc.eventReceiver"
-GCS_SA="$(gcloud storage service-agent --project=smart-mapping-engine)"
-gcloud projects add-iam-policy-binding smart-mapping-engine --member="serviceAccount:$GCS_SA" --role="roles/pubsub.publisher"
-
-gcloud functions deploy smart-mapping-autotrigger \
-  --gen2 --region=us-central1 --runtime=python312 \
-  --source=trigger --entry-point=on_file \
-  --trigger-event-filters="type=google.cloud.storage.object.v1.finalized" \
-  --trigger-event-filters="bucket=smart-mapping-engine-input" \
-  --trigger-location=us-central1 \
-  --service-account="$SA" --run-service-account="$SA" \
-  --set-env-vars="GCP_PROJECT=smart-mapping-engine,REGION=us-central1,JOB_NAME=smart-mapping-job,AUTO_TRIGGER_ENABLED=true,NAME_TOKENS=unmapped,new,REQUIRE_AUTORUN=true"
-```
-
-**Use** — upload *with* the `autorun` flag to fire a run:
-
-```bash
-gsutil cp -h "x-goog-meta-autorun:true" holders_unmapped.xlsx gs://smart-mapping-engine-input/   # runs
-gsutil cp holders_unmapped.xlsx gs://smart-mapping-engine-input/                                  # staged only (no run)
-```
-
-**Control** (no code change): pause everything with
-`--update-env-vars=AUTO_TRIGGER_ENABLED=false`; switch to opt-out with
-`REQUIRE_AUTORUN=false`; change the match with `NAME_TOKENS=unmapped,new,reload`.
-
-> If the input bucket is **US multi-region**, use `--trigger-location=us`. The
-> function watches the *input* bucket while the job writes to *output*/BigQuery,
-> so it can't retrigger itself.
-
-### Analyst feedback loops (rules + reviewed mappings)
-
-Analysts write to a dedicated **`gs://…-analyst-inbox`** bucket (kept separate from the
-live-KB `data` bucket), with two prefixes — each picked up by its own Eventarc-triggered
-Cloud Run job:
-
-**`rules/` — standalone rule docs → KB.** A `.docx` of plain-English rules (see *Analyst
-intake* above) lands here → a **compile-rules** job parses it → candidate YAML → validate +
-back-test → on approval writes `code_patterns.yaml` / `defaults.yaml` / `glossary.yaml` to
-**`gs://…-data/kb/<tenant>/`**. The `.docx` is the *intake*; the **compiled YAML is the live
-artifact** the pipeline reads. The next `gcloud run jobs execute --standalone <tenant>`
-picks it up — no rebuild. The compiler is `smart_mapping/gcp/compile_rules.py` (hybrid:
-deterministic parse for structured lines + optional **Gemini** refine for fuzzy ones; writes
-to a `staging_kb/` dir for review, then `--apply` writes into `kb/<tenant>/`). Nothing
-auto-updates the live KB — every draft is validated (predicate/PG/code checks) and flagged
-for human approval first.
-
-*Eventarc wiring* — the same `trigger/` source ships a second function, `on_rules_doc`
-(gated on the `rules/` prefix + `.docx`/`.md`/`.txt`), which executes a dedicated
-**`smart-mapping-compile-job`** with the doc URI + tenant (derived from the filename). The
-job runs the compiler with `--cloud`, so by default it stages YAML to
-`gs://…-data/kb_staging/<tenant>/` (never the live `kb/`) — promote after review:
-
-```bash
-# one-time: the compile job (same image; entrypoint = the compiler module)
-gcloud run jobs create smart-mapping-compile-job \
-  --image=us-central1-docker.pkg.dev/smart-mapping-engine/smart-mapping/job:latest \
-  --region=us-central1 --service-account="$SA" \
-  --command=python,-m,smart_mapping.gcp.compile_rules \
-  --set-env-vars="GCP_PROJECT=smart-mapping-engine,DATA_BUCKET=smart-mapping-engine-data"
-
-# the Eventarc trigger (same source dir, different entry-point + bucket)
-gcloud functions deploy smart-mapping-rules-trigger \
-  --gen2 --region=us-central1 --runtime=python312 \
-  --source=trigger --entry-point=on_rules_doc \
-  --trigger-event-filters="type=google.cloud.storage.object.v1.finalized" \
-  --trigger-event-filters="bucket=smart-mapping-engine-analyst-inbox" \
-  --trigger-location=us-central1 \
-  --service-account="$SA" --run-service-account="$SA" \
-  --set-env-vars="GCP_PROJECT=smart-mapping-engine,REGION=us-central1,COMPILE_JOB=smart-mapping-compile-job"
-```
-
-Promote a reviewed draft to live (analyst/lead step):
-`gsutil cp gs://…-data/kb_staging/<tenant>/*.yaml gs://…-data/kb/<tenant>/`.
-
-**`reviewed/` — approved mappings → BigQuery + exemplars.** An analyst-approved `.xlsx`
-lands here → an **ingest-review** job updates BigQuery `smart_mapping.mappings`
-(`approved_by` / `approved_at`) and promotes the confirmed rows to **exemplars** in
-`gs://…-data/input/`, so retrieval learns them on the next run.
-
-Pattern (both): `Eventarc (prefix-scoped) → small Cloud Run job → writes to the data bucket
-(KB / exemplars) or BigQuery`. The main pipeline reads KB + exemplars from the data bucket
-every run, so updates apply with **no rebuild**.
-
-> Buckets: **input** (unmapped codes, auto-triggered) · **data** (live KB + reference) ·
-> **output** (mapped results) · **analyst-inbox** (`rules/` + `reviewed/`, analyst-writable).
-
-### Auto-refresh embeddings when the RTX master changes
-
-When the **RTX reference sheet** (the master codebook) is re-uploaded to the data
-bucket, its embeddings in BigQuery `code_vectors` are refreshed automatically:
-
-```
-upload RTX_TERM_Reference_sheet.xlsx → data bucket
-        │  (object.finalized, filename-filtered in code)
-   Eventarc ──► on_catalog_update  (Cloud Function)
-        │  fires the job
-        ▼
-   smart-mapping-vectors-job → embeds only NEW/CHANGED codes, upserts code_vectors,
-                               drops removed codes  (re-embedding an unchanged sheet is a no-op)
-```
-
-The refresh logic (`smart_mapping/gcp/refresh_vectors.py`) is **source-agnostic**:
-today it reads the catalog from the sheet; when the client provides the catalog as
-a **BigQuery table**, only `_load_records()` changes — the diff + embed + upsert
-core is unchanged, and the trigger becomes a scheduled/table-event refresh instead
-of a file event.
-
-**Deploy** (the job uses the same image; entrypoint = the refresh module):
-
-```bash
-SA=599659247462-compute@developer.gserviceaccount.com
-IMG=us-central1-docker.pkg.dev/smart-mapping-engine/smart-mapping/pipeline:latest
-
-gcloud run jobs create smart-mapping-vectors-job \
-  --image=$IMG --region=us-central1 --service-account="$SA" \
-  --command=python,-m,smart_mapping.gcp.refresh_vectors \
-  --set-env-vars="GCP_PROJECT=smart-mapping-engine"
-
-gcloud functions deploy smart-mapping-catalog-trigger \
-  --gen2 --region=us-central1 --runtime=python312 \
-  --source=trigger --entry-point=on_catalog_update \
-  --trigger-event-filters="type=google.cloud.storage.object.v1.finalized" \
-  --trigger-event-filters="bucket=smart-mapping-engine-data" \
-  --trigger-location=us-central1 \
-  --service-account="$SA" --run-service-account="$SA" \
-  --set-env-vars="GCP_PROJECT=smart-mapping-engine,REGION=us-central1,VECTORS_JOB=smart-mapping-vectors-job,CATALOG_FILE=RTX_TERM_Reference_sheet.xlsx"
-```
-
-> The trigger watches the whole `data` bucket and filters to the master filename
-> **in code** (`CATALOG_FILE`), since Eventarc filters by bucket + event type, not
-> object name.
-
-### One-time / refresh: load the vector store
-
-After first deploy, or whenever the RTX catalog changes, embed it into BigQuery:
-
-```bash
-python -m smart_mapping.gcp.build_vectors        # embeds ~885 codes → code_vectors
-```
-
-### Build & deploy the image
-
-```bash
-gcloud builds submit --config cloudbuild.yaml --substitutions=_TAG=v1 .
-gcloud run jobs update smart-mapping-job --region us-central1 \
-  --image us-central1-docker.pkg.dev/smart-mapping-engine/smart-mapping/pipeline:v1
-```
-
-### IAM (runtime service account — least privilege)
-
-`smart-mapping-runtime@smart-mapping-engine.iam.gserviceaccount.com`:
-`aiplatform.user` (Vertex) · `bigquery.dataEditor` + `bigquery.jobUser` (vectors/audit) ·
-`storage.objectViewer` on data/input · `storage.objectAdmin` on output ·
-`logging.logWriter` + `monitoring.metricWriter`.
+Automated tests (`smart_mapping/tests`, 76 cases + 12 in `trigger/`) cover the compiler, re-rank JSON parsing, rate and product signals, category pinning, catalogue loading across both export shapes, exemplar hierarchy re-derivation and KB/catalogue sync. The batch loop and the end-to-end engine path are exercised by `demo` and live runs, not by unit tests.
 
 ---
 
-## Design notes & lessons
+## 12. Known limitations and roadmap
 
-- **No single method is enough.** Rules alone are brittle; RAG alone can't decide between near-twins or infer business mappings; the LLM alone is non-deterministic, costly, and unauditable. The hybrid covers each one's blind spots.
-- **Union beats score-max** for fusing retrievers — it never drops a good lexical hit to make room for a semantic one.
-- **Pins are a scalpel, not a hammer.** Narrow, correct pins rescue near-identical "twin" codes the LLM can't tell apart; over-broad pins fire where they shouldn't and *hurt*. There's no global pins-on/off win — precision per pin is what matters.
-- **Stronger retrieval → fewer pins needed.** As embeddings raised recall, the LLM more often had the right answer available on its own, reducing reliance on hard pins.
-- **Data integrity matters.** Some "misses" are label mismatches (the catalog calls a group "Eastern Sub", the human file calls it "Subterranean") or genuine inconsistencies in the source data — worth normalizing/flagging rather than chasing.
+| Area | Issue | Next step |
+|---|---|---|
+| Model lifecycle | production uses a preview alias (`gemini-3-flash-preview`), not pinned on the job; previews can be retired without notice (the 2.5 family 404s since 16 Oct 2026). Probe on 21 Dec 2026: only `gemini-3.5-flash` resolves as a GA alternative here (~3× price, ~2× thinking tokens) | pin `GEMINI_MODEL` on the job; benchmark 3.5-flash on one brand |
+| Throughput | sequential, ~13 s/row; 893 rows ≈ 3 h; output written only at the end | bounded-concurrency re-rank; checkpoint partial output |
+| Human loop | reviewed-mappings sync (adjudications writer) and KB promotion are manual | deploy the scheduled sync; `cli.py promote <tenant>` |
+| Trigger hardening | any `unmapped/*.xlsx` upload starts a run | re-introduce a per-file opt-in gate before go-live |
+| Catalogue gaps | no per-SKU product codes; Termite has no merchandise bucket | raised with the catalogue owner; keep flagging |
+| Pipeline edge | a model pick outside the catalogue yields blank hierarchy and low confidence but no explicit error | validity check + tagged fallback with `escalate = true` |
+| Code structure | `cmd_batch` is a ~200-line function; the Gemini client is not injectable; engine path lacks unit tests | extract a batch runner; inject the client; add engine tests with a fake |
+| Local dev | `smart_mapping/.env` and `.env.example` still name the retired `gemini-2.5-flash` | set `GEMINI_MODEL=gemini-3-flash-preview` |
 
 ---
 
-## Limitations & roadmap
+## 13. Configuration reference
 
-- **Per-tenant KB curation** — currently hand-authored; a **rule miner** could auto-propose pins from labeled mappings for analyst approval.
-- **LLM latency** (~9s/row) and non-determinism — batch parallelization and deterministic application of high-precision pins are open improvements.
-- **Retry-on-timeout** for batch runs (transient API 504s).
-- **Alias-aware evaluation** and PG-label normalization to avoid scoring equivalent codes as misses.
-- **Embedding backend** is Gemini today; a local model is a drop-in alternative for offline/no-API use.
+All values are environment-driven (`gcp/config.py`); nothing is hard-coded.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GCP_PROJECT` | `smart-mapping-engine` | project for every client (`bidata-sharedus-dev` on the job) |
+| `GCP_REGION` | `us-central1` | embeddings and Cloud Run region |
+| `BQ_LOCATION` / `BQ_DATASET` | `US` / `smart_mapping` | audit dataset |
+| `BQ_VECTORS_TABLE` | `code_vectors` | vector index |
+| `GCS_INPUT_BUCKET` / `GCS_DATA_BUCKET` / `GCS_OUTPUT_BUCKET` | `<project>-input/-data/-output` | all three = `smart-mapping-engine` in the tenant |
+| `GCS_OUTPUT_PREFIX` | empty | `output/` in the single-bucket layout |
+| `GEMINI_MODEL` / `GEMINI_LOCATION` | `gemini-3-flash-preview` / `global` | re-rank model and endpoint |
+| `VERTEX_EMBED_MODEL` | `text-embedding-005` | embedding model |
+| `PRICE_IN_PER_1M` / `PRICE_OUT_PER_1M` / `PRICE_EMBED_PER_1M` | `0.50` / `3.00` / `0.025` | USD per million tokens for the estimate |
+| `KB_DIR` / `SMART_MAPPING_DATA_DIR` | repo paths | set by the job to the synced bucket copies |
+| `GIT_SHA` | empty | recorded in `mapping_runs.engine_sha` |
+
+CLI: `python cli.py map|demo|batch|compile` (see `python cli.py <cmd> --help`); `python -m smart_mapping.gcp.refresh_vectors [--cloud]`; `python -m smart_mapping.gcp.build_vectors`.
