@@ -44,10 +44,58 @@ Entry: `smart_mapping/cli.py` (`map` / `demo` / `batch`). Package modules:
 - **BigQuery audit schema** (normalized, replaces flat `mappings`): `code_vectors` +
   `mapping_runs` / `mapping_results` / `mapping_adjudications` + views `v_latest_runs` /
   `v_current_mappings`. DDL `sql/audit_schema.sql`, writer `gcp/bq_audit.py`.
-- **Client tenant `bidata-sharedus-dev` is LIVE** (deployed + smoke-tested 2026-06-30):
-  Cloud Run Job `smart-mapping-job` runs as SA `atlasdq-datacolor`, single bucket
-  `gs://smart-mapping-engine` (`kb/`,`input/`,`unmapped/`,`output/`). **See progress.md +
-  memory `client-tenant-working-rules`.**
+- **Client tenant `bidata-sharedus-dev` is LIVE** — Cloud Run Job `smart-mapping-job` as SA
+  `atlasdq-datacolor`, bucket `gs://smart-mapping-engine` (`kb/`,`input/`,`unmapped/`,`output/`,`staging/`).
+  Image history: v6 dual-format reader → v7 request-timeout → **v8** 504-retry → **v9** generic
+  `*_prod_mappings` loader (JP Pest exemplars, 379) → **v10** Phase-3 rate integration → **v11**
+  PEST-1-1-1 initial fallback → **v12** SERVICE_TYPE product prior (built local Docker + push; Cloud
+  Build is forbidden for this account — see below).
+  Job reads `input/` + `kb/` from the synced bucket, so data files go live without a rebuild; a new
+  loader/pipeline change needs a rebuild. **See progress.md + memory `tenant-deploy-state` /
+  `client-tenant-working-rules`.**
+
+- **Phase 3 (IN PROGRESS since 2026-07-30)** — onboarding 20 acquired brands, 5/week over 4 weeks
+  (roadmap green rows; JP→exemplars, Pestech data pending). Amy's dump adds a 12-month
+  **Job/Initial/Contract rate split** per code → `rate.py` `RateSignal` (dominant=argmax; Contract→R,
+  Job/Initial→J; `force_initial` from the description with a "no initial" negation guard). OPTIONAL
+  signal — no-op when a row lacks the rate columns, so the 13 prior standalones stay byte-identical.
+  Effects: retrieve boosts candidates to the dominant J/R class + Initial codes; rerank prompt gets a
+  SERVICE-TYPE HISTORY block; jrp uses a strong split as prior + flags code-vs-rate conflict; post-rerank
+  guardrails (beat exemplars, but never override a correct pick) enforce **desc says "initial" → must be
+  an Initial code** (switch to a retrieved Initial code, else FLAG — no blind fallback yet, awaiting
+  Amy's generic-Initial fallbacks) and **never termite→pest**. **Initial is a KIND of Job (J), not a 4th
+  class.** **SERVICE_TYPE product prior (v12, WIRED 2026-08-05, `product.py`)** — Amy's per-code
+  `SERVICE_TYPE` (S/P) flag replaces keyword-inferred Product, as a STRONG PRIOR + disagreement flag
+  (NOT a hard override — the flag is ~93% clean; Magic mislabels "CC FEE"/"Carpenter Ant Renewal" as P).
+  **Switch-or-flag, code↔class COUPLED** — switch the chosen *code* to a product code and let J/R/P
+  derive from it; never stamp class=P on a service code. **P**: not-a-product pick → retrieved product
+  candidate, else category merchandise bucket (`PEST-1-9-1`); non-product desc (fee/renewal/…) or an
+  `initial` conflict → FLAG. **S**: merchandise pick + non-product desc → switch to service code;
+  product-like desc → soft-keep + flag. Optional/no-op when the `SERVICE_TYPE` column is absent (prior
+  standalones byte-identical). `is_product_class` = rtx_class `*P` only (excludes `*D` discounts +
+  stored-product-pest *services*). **CORRECTION: the earlier "RK ~39% merchandise inflation" was mostly
+  a MISREAD** — with the flag visible, RK is genuinely **56% product** (285/513, a trap/glueboard
+  distributor to grocery chains); true over-inference (S→merch) was only 13 rows, and the real error was
+  the opposite — **under-inference: 88 of 285 true products were missed** (mapped to service codes),
+  which the prior fixes. Catalog has 14 category-level merchandise buckets + 21 equipment SKUs (Hextio/
+  Viruskiller) but NO per-SKU trap codes, and **Termite has no `-9-1` bucket** (`TERM-2-9-1` sits under
+  "Home & Bldg Services") → a Termite flag=P with no retrieved product code FLAGs. Blind runs (no GT) for
+  Amy's review → her corrections feed back as exemplars. Amy's fallback rule (2026-08-03): Pest initial + no
+  Initial code retrieved → **PEST-1-1-1**; termite initial → a termite-category Initial or FLAG (NEVER
+  PEST-1-1-1). Runs so far (all blind, no GT — validate rate J/R + initial rule + quality scan, not an
+  accuracy %): `suburban-newhier-1` (initial 27/27, J/R ~90%), `rk-newhier-1` (J-vs-R ~98%, merchandise
+  inflated by the SERVICE_TYPE gap), `action-pest-control-newhier-1` (546, 0 err, J/R 97%, initial 22/22,
+  PEST-1-1-1 ×12), `all-florida-pest-control-newhier-1` (155, 0 err, J/R 94%), `griffin-pest-solutions-newhier-1`
+  (**893, 0 err, J/R 96%, initial 19/19 incl. 7 PEST-1-1-1, P 9/10 correct — no merchandise inflation
+  since descs are explicit; 73% needs-review driven by 288 blank/inactive legacy codes**),
+  `magic-exterminating-newhier-1` (466, 0 err, J/R 98%, initial 17/17 incl. 7 PEST-1-1-1, P 41/44
+  correct; **28% real-desc escalation — cleanest brand yet**; 3 P mislabels caught: CC FEE etc). **All
+  runs BEFORE v12 mapped Product by INFERENCE** (no SERVICE_TYPE) — Russell's (Week-2) is the first live
+  test of the v12 product prior. **Perf ceiling: Griffin's 893 rows took ~3h at ~13s/row sequential —
+  parallelize rerank before the next large brand; also bumped the Cloud Run Job task timeout 3h→8h
+  (28800s) so big runs can't be killed mid-run (output is written only at the END, so a timeout =
+  nothing).** Naming: `<standalone>-newhier-1.mapped.xlsx` under `output/runs/`. Week-1:
+  Suburban/RK/Action/AllFlorida/Griffin ✅, Pestech ⛔ (no data). Week-2: Magic ✅, Russell's IN PROGRESS.
 
 ## Key principles & non-obvious decisions
 
@@ -75,6 +123,15 @@ Entry: `smart_mapping/cli.py` (`map` / `demo` / `batch`). Package modules:
 - Don't run Greg/Cooper with exemplars on for "accuracy testing" — it's circular (use `--no-exemplars`).
 - **Client tenant (`bidata-sharedus-dev`)**: stay in scope, no destructive ops, every op
   approval-gated, one step at a time. (memory `client-tenant-working-rules`)
+- **Phase-3 inputs: include the `SERVICE_TYPE` (S/P) column** so the v12 product prior fires (else it's
+  a no-op and Product falls back to inference). NOTE: the old "RK put ~39% into merchandise by inference"
+  framing was a MISREAD — RK is genuinely ~56% product; the real gap was 88 MISSED products, now fixed by
+  the prior. Don't hard-trust the flag: it's ~93% clean (mislabels exist) — the prior flags disagreements,
+  never silently forces.
+- **Rate columns are PROPORTIONS summing to ~1 (dominant = argmax), NOT 0/1 flags** — and confirm the
+  column order (Job / Initial / Contract) before trusting a read; a misread once looked like a J-vs-R bug.
+- **Don't score a Phase-3 brand vs "ground truth"** — the dump has no RTX targets; runs are blind for
+  Amy's review. Validate the rate J/R match + initial rule + quality scan instead of an accuracy %.
 
 ## Things the user values (style)
 
